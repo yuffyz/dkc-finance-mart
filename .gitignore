@@ -1,0 +1,21 @@
+# Secrets — never commit. Tokens live in AWS Secrets Manager or ~/.dkc/ (0600).
+.env
+*.pem
+*.p8
+secrets/
+.dkc/
+
+# Extract output
+out/
+*.xlsx
+*.csv
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/

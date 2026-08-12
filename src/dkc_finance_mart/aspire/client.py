@@ -1,0 +1,118 @@
+"""Aspire Cloud API client.
+
+Auth and paging follow the pattern already proven in DKC/dev/aspire_api/
+aspire_report.py: POST /Authorization with ClientId + Secret for a bearer
+token, then OData collections with $filter / $top / $skip.
+
+The paging matters. A plain GET returns only the first server page, which
+silently under-counts any month with more records than the page size — the
+reason the January reconciliation had to be careful about its 366 invoices.
+Every collection read here pages to exhaustion.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+
+import requests
+
+from ..config import ASPIRE_BASE_URL, ConfigError
+
+log = logging.getLogger(__name__)
+
+PAGE_SIZE = 500
+
+
+class AspireClient:
+    def __init__(self, base_url: str = ASPIRE_BASE_URL):
+        self.base_url = base_url.rstrip("/")
+        self._session = requests.Session()
+        self._token: str | None = None
+
+    # -- auth --------------------------------------------------------------
+
+    def _authorize(self) -> str:
+        client_id = os.environ.get("ASPIRE_CLIENT_ID")
+        secret = os.environ.get("ASPIRE_SECRET")
+        if not client_id or not secret:
+            raise ConfigError(
+                "Set ASPIRE_CLIENT_ID and ASPIRE_SECRET before running. "
+                "Same Keychain pattern as the QBO credentials."
+            )
+        resp = self._session.post(
+            f"{self.base_url}/Authorization",
+            json={"ClientId": client_id, "Secret": secret},
+            timeout=30,
+        )
+        if resp.status_code != 200:
+            raise RuntimeError(f"Aspire auth failed ({resp.status_code}): {resp.text[:300]}")
+        body = resp.json()
+        token = body.get("Token") or body.get("token")
+        if not token:
+            raise RuntimeError(f"Aspire auth returned no token: {body}")
+        return token
+
+    @property
+    def token(self) -> str:
+        if self._token is None:
+            self._token = self._authorize()
+        return self._token
+
+    # -- reads -------------------------------------------------------------
+
+    def get(self, path: str, params: dict | None = None) -> object:
+        resp = self._session.get(
+            f"{self.base_url}/{path.lstrip('/')}",
+            headers={"Authorization": f"Bearer {self.token}"},
+            params=params or {},
+            timeout=90,
+        )
+        if resp.status_code == 401:
+            # Token expired mid-run; re-authorize once.
+            self._token = None
+            resp = self._session.get(
+                f"{self.base_url}/{path.lstrip('/')}",
+                headers={"Authorization": f"Bearer {self.token}"},
+                params=params or {},
+                timeout=90,
+            )
+        if resp.status_code != 200:
+            raise RuntimeError(
+                f"Aspire GET {path} -> {resp.status_code}: {resp.text[:300]}"
+            )
+        return resp.json()
+
+    def get_all(self, path: str, filt: str | None = None, page_size: int = PAGE_SIZE) -> list[dict]:
+        """Every record matching a filter, paging through $skip/$top."""
+        out: list[dict] = []
+        skip = 0
+        while True:
+            params: dict = {"$top": page_size, "$skip": skip}
+            if filt:
+                params["$filter"] = filt
+            batch = self.get(path, params)
+            if not isinstance(batch, list):
+                batch = batch.get("value", []) if isinstance(batch, dict) else []
+            out.extend(batch)
+            if len(batch) < page_size:
+                return out
+            skip += page_size
+
+    # -- entities used by the over/under tie-out --------------------------
+
+    def revenue_variances(self, start_date: str, end_date: str) -> list[dict]:
+        """RevenueVariance rows with AdjustmentDate inside [start, end].
+
+        This is the only place Aspire exposes EarnedRevenue and InvoiceRevenue
+        side by side per Opportunity x Division x period, which is exactly what
+        the QBO "Over/Under Aspire" balance aggregates.
+
+        OData dates are unquoted literals, not strings.
+        """
+        filt = f"AdjustmentDate ge {start_date} and AdjustmentDate le {end_date}"
+        return self.get_all("RevenueVariances", filt)
+
+    def invoices(self, start_date: str, end_date: str) -> list[dict]:
+        filt = f"InvoiceDate ge {start_date} and InvoiceDate le {end_date}"
+        return self.get_all("Invoices", filt)

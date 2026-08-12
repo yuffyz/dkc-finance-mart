@@ -1,0 +1,50 @@
+# QuickBooks accounts that the Aspire integration posts into.
+#
+# Names are taken verbatim from the DKC production chart of accounts
+# (realm 123146065192254, balance sheet pulled 2026-06-30). They are matched
+# against the BalanceSheet report by exact name, so if someone renames an
+# account in QBO the extract fails loudly rather than silently reading zero.
+#
+# Balances shown are 6/30/2026, recorded here only as a sanity anchor for the
+# first run — they are not asserted anywhere in code.
+
+qbo:
+  realm_id: "123146065192254"
+  # Pin the minor version. Field behaviour shifts between them; check
+  # Intuit's changelog before bumping, and bump deliberately.
+  minor_version: 75
+
+accounts:
+  # The earned-vs-invoiced plug. This is the axis the over-under extract ties.
+  over_under: "Over/Under Aspire"                    # -57,916.66
+
+  accounts_receivable: "Accounts Receivable"         # 756,873.34
+  sales_tax_payable: "Sales Tax Payable"             #  22,199.98
+
+  # Aspire posts unbilled cost here; these should clear toward zero as work
+  # is invoiced. A balance that only grows means receipts are stranded.
+  inventory_holding:
+    - "Inventory Holding-Material"                   #   2,478.88
+    - "Inventory Holding-Sub"                        #   6,524.28
+    - "Inventory Holding-Equipment"                  #       0.00
+
+  # Legacy, zeroed out. Kept so a non-zero balance gets noticed.
+  legacy_revenue_variance: "Aspire Revenue Variance (Over/Under Prior to Aspire)"
+
+# Balances that look like Aspire variances but are not, and must be excluded
+# from any AP tie-out. Tree-Ex's 189,226.74 sits in this AP sub-account and
+# equals its entire 91+ aging bucket exactly — a parked subcontractor dispute
+# with no matching Aspire receipts.
+exclusions:
+  ap_subaccounts:
+    - "Contingent Liabilities"
+
+# Sign convention between the two systems, VERIFY ON FIRST RUN.
+#
+# QBO "Over/Under Aspire" is an Other Current Liability carrying a negative
+# (debit) balance. Aspire RevenueVariance.Adjustment sign convention is not
+# documented in the Swagger, so the extract reports both raw figures and
+# applies this multiplier to the Aspire side before differencing. If run one
+# shows the two moving in opposite directions by an equal magnitude, flip this
+# to -1 and note why in the commit message.
+aspire_adjustment_sign: 1

@@ -1,0 +1,4 @@
+requests>=2.31
+PyYAML>=6.0
+boto3>=1.34        # only needed when SECRET_BACKEND=aws
+pytest>=8.0        # tests only
