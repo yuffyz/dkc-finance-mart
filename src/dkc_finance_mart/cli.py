@@ -16,9 +16,9 @@ from .config import ConfigError, load_settings
 
 
 def _cmd_authorize(args) -> int:
-    from .qbo.authorize import run
+    from .qbo.authorize import REDIRECT_URI, run
 
-    run()
+    run(redirect_uri=args.redirect_uri or REDIRECT_URI, manual=args.manual)
     return 0
 
 
@@ -89,7 +89,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-v", "--verbose", action="store_true")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("authorize", help="one-time QBO browser authorization")
+    auth = sub.add_parser("authorize", help="one-time QBO browser authorization")
+    auth.add_argument(
+        "--manual",
+        action="store_true",
+        help="print the URL and prompt for the code instead of running a local "
+             "listener; required when the redirect URI is a public HTTPS URL",
+    )
+    auth.add_argument(
+        "--redirect-uri",
+        default=None,
+        help="override the redirect URI. Must match what is registered at "
+             "developer.intuit.com byte for byte.",
+    )
+
     sub.add_parser("doctor", help="check credentials and connectivity")
 
     ou = sub.add_parser("over-under", help="Aspire vs QBO Over/Under tie-out")
