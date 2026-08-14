@@ -21,6 +21,12 @@ accounts:
   accounts_receivable: "Accounts Receivable"         # 756,873.34
   sales_tax_payable: "Sales Tax Payable"             #  22,199.98
 
+  # The dummy customer all Aspire A/R posts against. QBO A/R also contains
+  # legacy non-Aspire customers (67,392.96 at 1/31/2026) plus "Condensed
+  # Customer" journal entries from 1999-2002 that have never cleared, so the
+  # roll-forward reads this customer's row rather than total A/R.
+  aspire_customer: "Aspire System"
+
   # Aspire posts unbilled cost here; these should clear toward zero as work
   # is invoiced. A balance that only grows means receipts are stranded.
   inventory_holding:

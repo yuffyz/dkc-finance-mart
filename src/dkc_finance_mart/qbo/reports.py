@@ -65,9 +65,14 @@ def iter_data_rows(report: dict, amount_column: int = -1) -> Iterator[ReportRow]
         if col_data:
             first = col_data[0] if col_data else {}
             name = (first.get("value") or "").strip()
-            # Summary rows ("Total Assets") share the ColData shape but carry no
-            # account id; keep them out so totals are never double counted.
-            if name and node.get("type") == "Data":
+            # Data rows are either tagged "Data" or carry NO type at all — the
+            # top-level customer rows on CustomerBalance and AgedReceivables omit
+            # it, and requiring the tag silently found 2 rows out of 52.
+            #
+            # Summary and Header blocks are never reached: the walk descends only
+            # into "Rows"/"Row", so "Total Assets" style rows cannot be double
+            # counted. Sections themselves carry no ColData.
+            if name and node.get("type") in (None, "Data"):
                 amount_cell = col_data[amount_column] if len(col_data) > 1 else {}
                 yield ReportRow(
                     account_id=first.get("id"),
@@ -82,20 +87,27 @@ def iter_data_rows(report: dict, amount_column: int = -1) -> Iterator[ReportRow]
     yield from walk(report.get("Rows", {}))
 
 
-def account_balance(report: dict, account_name: str) -> float:
-    """Balance for one account by exact name.
+def row_total(report: dict, label: str) -> float:
+    """Total for one report row by exact label.
 
-    Raises if the name is absent rather than returning 0.0 — a renamed or
-    deleted account must not read as a zero balance and quietly tie.
+    Works for any Data-row report: the label is an account name on a
+    BalanceSheet, a customer name on AgedReceivables.
+
+    Raises if the label is absent rather than returning 0.0 — a renamed account
+    or customer must not read as a zero balance and quietly tie.
     """
-    matches = [r for r in iter_data_rows(report) if r.account_name == account_name]
+    matches = [r for r in iter_data_rows(report) if r.account_name == label]
     if not matches:
         available = sorted({r.account_name for r in iter_data_rows(report)})
         raise KeyError(
-            f"Account {account_name!r} not present in report. "
-            f"{len(available)} accounts returned; check config/accounts.yml "
-            f"against the current chart of accounts."
+            f"{label!r} not present in report. {len(available)} rows returned; "
+            f"check config/accounts.yml against the current chart of accounts "
+            f"and customer list."
         )
     # Sub-accounts can repeat a display name under different parents; sum them
     # and let the caller notice via the returned row count if that matters.
     return round(sum(r.amount for r in matches), 2)
+
+
+# Kept for readability at call sites that are genuinely reading account balances.
+account_balance = row_total

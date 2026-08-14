@@ -1,0 +1,191 @@
+as_of: '2026-08-11'
+title: DKC Landscaping
+tab_name: 8.11.26
+actuals:
+  ar_total: 685000.0
+  ar_monthly: 295000.0
+  ar_non_monthly: 390000.0
+  cash_total: 92000.0
+  cash_pcb: 79000.0
+  cash_wf: 13000.0
+  cash_note: (Includes Checks Through 8/11, Payroll, Federated AMEX Payment)
+credit_cards:
+- name: Credit Card - AMEX Gold
+  balance: 42000.0
+- name: Credit Card - Spark
+  balance: 45000.0
+- name: Credit Card - Spark Business
+  balance: 16500.0
+- name: Credit Card - Quicksilver
+  balance: 0.0
+- name: Credit Card - Chase Freedom
+  balance: 8000.0
+- name: Credit Card - Chase Ink
+  balance: 30000.0
+- name: Credit Card - Chase Sapphire
+  balance: 16000.0
+- name: Amazon Amex
+  balance: 0.0
+credit_lines:
+- name: WF LOC (Used/Available)
+  used: 98000.0
+  available: 2000.0
+- name: Penn Community Bank LOC (Used/Available)
+  used: 250000.0
+  available: 0.0
+weeks:
+- week: 1
+  start: 8/10/26
+  end: 8/16/26
+  bills:
+  - name: NAPA
+    amount: 3500.0
+  - name: 309 Truck - TreeEx Gas
+    amount: 6000.0
+  - name: TreeEx Rent
+    amount: 5000.0
+  - name: Sapphire
+    amount: 15000.0
+  - name: BR Scholls
+    amount: 7000.0
+  - name: V Auto
+    amount: 12000.0
+  - name: Lift Tech
+    amount: 5000.0
+  - name: Ink
+    amount: 25000.0
+  pct_ar: 0.05
+  assumed_monthly: 50000.0
+  expected_surplus: 78250.0
+- week: 2
+  start: 8/17/26
+  end: 8/23/26
+  bills:
+  - name: Hough Petroleum
+    amount: 3000.0
+  - name: Shirt Gallery
+    amount: 2400.0
+  - name: Best Line
+    amount: 13000.0
+  - name: Health Insurance
+    amount: 16000.0
+  - name: JCB
+    amount: 11000.0
+  - name: Payroll
+    amount: 100000.0
+  pct_ar: 0.1
+  assumed_monthly: 75000.0
+  expected_surplus: 37350.0
+- week: 3
+  start: 8/24/26
+  end: 8/30/26
+  bills:
+  - name: Hough Petroleum
+    amount: 3000.0
+  - name: NE Irrigation
+    amount: 4000.0
+  - name: Genesis
+    amount: 30000.0
+  - name: PCB Loans
+    amount: 43000.0
+  - name: Federated
+    amount: 27000.0
+  - name: Payroll
+    amount: 100000.0
+  pct_ar: 0.15
+  assumed_monthly: 75000.0
+  expected_surplus: -50400.0
+- week: 4
+  start: 8/31/26
+  end: 9/6/26
+  bills:
+  - name: Hough Petroleum
+    amount: 3000.0
+  - name: AMEX Gold Card
+    amount: 65000.0
+  - name: Truck Payments
+    amount: 7500.0
+  - name: AMEX Loan
+    amount: 15000.0
+  - name: TreeEx Rent
+    amount: 5000.0
+  - name: Payroll
+    amount: 100000.0
+  pct_ar: 0.15
+  assumed_monthly: 50000.0
+  expected_surplus: -151650.0
+- week: 5
+  start: 9/7/26
+  end: 9/13/26
+  bills:
+  - name: PCB Loan
+    amount: 18000.0
+  - name: New Trailers
+    amount: 40000.0
+  - name: Payroll
+    amount: 120000.0
+  - name: Hough Petroleum
+    amount: 3000.0
+  pct_ar: 0.1
+  assumed_monthly: 100000.0
+  expected_surplus: -203150.0
+- week: 6
+  start: 9/14/26
+  end: 9/20/26
+  bills:
+  - name: Hough Petroleum
+    amount: 3000.0
+  - name: Sapphire
+    amount: 15000.0
+  - name: Ink
+    amount: 25000.0
+  - name: Quicksilver
+    amount: 15000.0
+  - name: Payroll
+    amount: 120000.0
+  pct_ar: 0.15
+  assumed_monthly: 50000.0
+  expected_surplus: -286900.0
+- week: 7
+  start: 9/21/26
+  end: 9/27/26
+  bills:
+  - name: Hough Petroleum
+    amount: 3000.0
+  - name: PCB Loans
+    amount: 43000.0
+  - name: Health Insurance
+    amount: 16000.0
+  - name: Federated
+    amount: 27000.0
+  - name: Payroll
+    amount: 120000.0
+  pct_ar: 0.15
+  assumed_monthly: 75000.0
+  expected_surplus: -376650.0
+- week: 8
+  start: 9/28/26
+  end: 10/4/26
+  bills:
+  - name: Hough Petroleum
+    amount: 3000.0
+  - name: AMEX Gold Card
+    amount: 65000.0
+  - name: Truck Payments
+    amount: 7500.0
+  - name: AMEX Loan
+    amount: 15000.0
+  - name: TreeEx Rent
+    amount: 5000.0
+  - name: Payroll
+    amount: 120000.0
+  pct_ar: 0.15
+  assumed_monthly: 50000.0
+  expected_surplus: -497900.0
+future_payments:
+- name: JTE
+  amount: 25000.0
+  due: 9/30/26
+- name: TreeEx Payment (hold until Jason)
+  amount: 12000.0
+  due: 1/1/27

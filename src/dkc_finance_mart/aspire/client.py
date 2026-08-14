@@ -116,3 +116,48 @@ class AspireClient:
     def invoices(self, start_date: str, end_date: str) -> list[dict]:
         filt = f"InvoiceDate ge {start_date} and InvoiceDate le {end_date}"
         return self.get_all("Invoices", filt)
+
+    def receipts(self, start_date: str, end_date: str) -> list[dict]:
+        """Purchase receipts created inside [start, end].
+
+        Filtered on CreatedDateTime rather than SyncDate or ApprovedDate: a
+        receipt created in the period is in that period's scope regardless of
+        whether it has been approved or pushed yet, which is what makes
+        approved-but-never-synced detectable at all.
+
+        Returns every status. Callers reconciling against QBO must narrow to
+        Approved, since approval is the sync trigger — see extracts.ap_receipts.
+        """
+        filt = (
+            f"CreatedDateTime ge {start_date} and CreatedDateTime le {end_date}"
+        )
+        return self.get_all("Receipts", filt)
+
+    def payments(self, start_date: str, end_date: str) -> list[dict]:
+        """Payments and credit-memo applications dated in [start, end].
+
+        Both reduce A/R, so both belong in an A/R roll-forward. Only the cash
+        types reach the bank, so PaymentType must be used to split them before
+        any cash-to-deposit tie — 31 credit memos totalling 54,429.77 sat inside
+        January's payment total for exactly this reason.
+        """
+        filt = f"PaymentDate ge {start_date} and PaymentDate le {end_date}"
+        return self.get_all("Payments", filt)
+
+    def open_invoices(self) -> list[dict]:
+        """Invoices with a non-zero balance, as of now.
+
+        AmountRemaining is a CURRENT value — Aspire exposes no as-of-date open
+        balance. Point-in-time A/R must be reconstructed from invoices and
+        payment allocations, which is why the roll-forward reconciles flows
+        rather than comparing balances.
+        """
+        return self.get_all("Invoices", "AmountRemaining ne 0")
+
+    def vendors(self) -> list[dict]:
+        """All vendors. AccountingVendorID is the QBO Vendor.Id foreign key.
+
+        Populated on 399 of 400 sampled (2026-08-13), which makes vendor
+        matching deterministic rather than a fuzzy name join.
+        """
+        return self.get_all("Vendors")
