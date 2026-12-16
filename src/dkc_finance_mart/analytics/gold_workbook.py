@@ -137,11 +137,12 @@ def write_workbook(sheets: list[tuple[str, list[str], list[str], list[list]]], p
 
 def run(env_name: str = "prod", views: list[str] | None = None, out: Path | None = None,
         athena=None, s3=None) -> tuple[Path, list[tuple[str, int]]]:
-    import boto3
-
     env = Env.of(env_name)
-    athena = athena or boto3.client("athena", region_name=REGION)
-    s3 = s3 or boto3.client("s3", region_name=REGION)
+    if athena is None or s3 is None:
+        import boto3
+
+        athena = athena or boto3.client("athena", region_name=REGION)
+        s3 = s3 or boto3.client("s3", region_name=REGION)
     views = views or DEFAULT_VIEWS
     started = time.time()
     sheets, counts = [], []
