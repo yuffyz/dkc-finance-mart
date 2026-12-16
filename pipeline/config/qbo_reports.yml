@@ -1,0 +1,62 @@
+# QBO report snapshots, run daily by the qbo-reports-<env> state machine.
+#
+# Each run asks every enabled report for every variant "as of" one date
+# (default: yesterday in `timezone`) and writes the rows to qbo_silver.<table>
+# under snapshot_date = that date. A rerun for the same date replaces it.
+# Raw JSON is kept in s3://<lake>/bronze/qbo/_reports/<Report>/snapshot_date=<d>/.
+#
+# Date parameters take a literal YYYY-MM-DD or one of these tokens:
+#   as_of              the snapshot date
+#   month_start        first day of as_of's month
+#   fy_start           first day of the fiscal year containing as_of
+#   prior_month_start  first day of the month before as_of's month
+#   prior_month_end    last day of the month before as_of's month
+#
+# Probed 2026-12-16 (as of 2026-12-15): every report answers in under 4 s;
+# the largest is AgedReceivableDetail at ~1,750 rows; GeneralLedger is ~1,600
+# rows for half a month with the columns below.
+
+fiscal_year_start_month: 1    # CompanyInfo.FiscalYearStartMonth = January
+timezone: America/New_York
+
+default_params:
+  accounting_method: Accrual
+
+reports:
+  TrialBalance:
+    variants:
+      ytd: {start_date: fy_start, end_date: as_of}
+
+  BalanceSheet:
+    variants:
+      as_of: {start_date: as_of, end_date: as_of}
+
+  ProfitAndLoss:
+    variants:
+      mtd: {start_date: month_start, end_date: as_of}
+      ytd: {start_date: fy_start, end_date: as_of}
+
+  AgedReceivableDetail:
+    use_default_params: false     # aging is as of a date; no accounting basis
+    variants:
+      as_of: {report_date: as_of}
+
+  AgedPayableDetail:
+    use_default_params: false
+    variants:
+      as_of: {report_date: as_of}
+
+  CustomerBalance:
+    variants:
+      as_of: {report_date: as_of}
+
+  GeneralLedger:
+    # Named columns so the table shape does not depend on company report preferences.
+    params:
+      columns: tx_date,txn_type,doc_num,name,memo,account_name,split_acc,klass_name,dept_name,debt_amt,credit_amt,subt_nat_amount
+    # Month to date plus the whole prior month, so late postings and adjustments
+    # to last month show up until it is closed. The full history is in the
+    # silver *_line tables; the GL snapshot is the QBO-computed audit view.
+    variants:
+      mtd: {start_date: month_start, end_date: as_of}
+      prior_month: {start_date: prior_month_start, end_date: prior_month_end}

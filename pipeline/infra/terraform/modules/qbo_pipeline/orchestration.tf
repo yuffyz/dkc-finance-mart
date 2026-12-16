@@ -44,7 +44,7 @@ data "aws_iam_policy_document" "sfn" {
   statement {
     sid       = "RunGlueJobs"
     actions   = ["glue:StartJobRun", "glue:GetJobRun", "glue:GetJobRuns", "glue:BatchStopJobRun"]
-    resources = [aws_glue_job.extract.arn, aws_glue_job.merge.arn, aws_glue_job.quality.arn]
+    resources = [aws_glue_job.extract.arn, aws_glue_job.merge.arn, aws_glue_job.quality.arn, aws_glue_job.reports.arn]
   }
   statement {
     sid       = "ReadManifest"
@@ -130,7 +130,7 @@ resource "aws_iam_role" "scheduler" {
 data "aws_iam_policy_document" "scheduler" {
   statement {
     actions   = ["states:StartExecution"]
-    resources = [aws_sfn_state_machine.ingest.arn]
+    resources = [aws_sfn_state_machine.ingest.arn, aws_sfn_state_machine.reports.arn]
   }
 }
 

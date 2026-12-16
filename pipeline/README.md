@@ -32,7 +32,14 @@ EventBridge Scheduler ──► Step Functions qbo-ingest-<env>
                             3. qbo-quality-<env>   count tie + JE balance (weekly: Iceberg maintenance)
                             4. commit              DynamoDB qbo-ingest-state-<env>: watermark, status
                             ✗  any failure         SNS qbo-ingest-alerts-<env>, nothing committed
+
+EventBridge Scheduler ──► Step Functions qbo-reports-<env>
+  daily 07:00 ET            qbo-reports-<env>      7 QBO reports as of yesterday → bronze JSON +
+                                                   qbo_silver.rpt_* (holds the API lease while calling QBO)
+                            ✗  any failure         SNS, no report rows written for that date
 ```
+
+See [Report snapshots](#report-snapshots) for what the report tables contain.
 
 Four Terraform stacks under `pipeline/infra/terraform/`:
 
@@ -259,6 +266,49 @@ aws stepfunctions start-execution --state-machine-arn "$SFN" --input '<json>'
 Dev has no schedule. Start dev runs by hand, and keep them small: dev uses the
 production token and waits for prod on the lease.
 
+### Report snapshots
+
+The `qbo-reports-<env>` state machine runs daily at 07:00 ET (prod only) and
+asks QBO for each report in `pipeline/config/qbo_reports.yml` **as of
+yesterday** (New York time):
+
+| Table (`qbo_silver.`) | Report | Variants (`variant` column) |
+|---|---|---|
+| `rpt_trial_balance` | TrialBalance | `ytd`: fiscal year start → as of |
+| `rpt_balance_sheet` | BalanceSheet | `as_of` |
+| `rpt_profit_and_loss` | ProfitAndLoss | `mtd`, `ytd` |
+| `rpt_aged_receivable_detail` | AgedReceivableDetail | `as_of` |
+| `rpt_aged_payable_detail` | AgedPayableDetail | `as_of` |
+| `rpt_customer_balance` | CustomerBalance | `as_of` |
+| `rpt_general_ledger` | GeneralLedger | `mtd`, `prior_month` (late postings to last month keep showing up) |
+
+Every row carries `snapshot_date` (the as-of date), `variant`, `start_date` /
+`end_date`, its place in the report (`row_type` Data / Summary / Header,
+`depth`, `section_path` like `ASSETS > Current Assets > Bank Accounts`,
+`row_seq` for QBO's display order), the first cell as `label` / `label_id`, then
+one typed column per report column (money as `decimal(18,2)`, dates as `date`)
+and `<column>_id` wherever QBO attached an id (account, customer, transaction).
+
+- **Filter `row_type <> 'Summary'`** when summing; Summary rows are QBO's own
+  section totals. `Header` rows are parent accounts that hold a balance of their
+  own (Accounts Receivable, Fixed Assets subgroups) and must be included.
+- A rerun for the same date **replaces** that date's rows; other dates are untouched.
+- Before writing, the job checks that the trial balance balances, assets equal
+  liabilities + equity, and the rows add up to each report's TOTAL. If any check
+  fails, nothing is written for any report and SNS alerts.
+- Raw JSON: `s3://dkc-lake-<env>-…/bronze/qbo/_reports/<Report>/snapshot_date=<d>/<variant>.json.gz`.
+
+Manual runs (`--state-machine-arn` from `terraform output -raw reports_state_machine_arn`):
+
+| Purpose | Input |
+|---|---|
+| Normal (what the schedule sends) | `{"as_of":"yesterday"}` |
+| A past date, e.g. a month-end | `{"as_of":"2026-11-30"}` |
+| Only some reports | `{"as_of":"2026-11-30","reports":["BalanceSheet","TrialBalance"]}` |
+
+QBO computes reports as of any date, so past month-ends can be filled in this
+way. A past date reflects the books *today*, not what they showed back then.
+
 ### Adding an entity
 
 Set `enabled: true` (or add a new entry) in `pipeline/config/qbo_entities.yml`, make
@@ -319,8 +369,9 @@ These are in the design but not in this deployment:
 - **Gold views and Excel access** (design phase 4): `qbo_gold` exists but is
   empty. That phase also needs the FinanceAnalyst permission set, Lake
   Formation grants and the ODBC guide.
-- **Report snapshots** (TrialBalance, BalanceSheet, aging) and the trial-balance
-  tie check, which depends on them. There's no month-end schedule until then.
+- **Trial balance vs silver tie check**: rebuilding balances from the silver
+  `*_line` tables and comparing them to `rpt_trial_balance`. The report
+  snapshots it needs are now loaded daily.
 - **Glue table optimizers.** Their Terraform resource needs the tables to
   exist at plan time, and the jobs create them. The weekly run does
   compaction, snapshot expiry and orphan cleanup instead (`qbo_quality.py

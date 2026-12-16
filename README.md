@@ -5,8 +5,8 @@ repo holds two separate workflows that share one set of source connectors:
 
 | | **Data pipeline** | **Analytics** |
 |---|---|---|
-| What | Lands every QBO entity in AWS as Apache Iceberg tables, on a schedule | Reconciles QBO against Aspire and produces the finance reports |
-| Runs | AWS Glue + Step Functions, daily 05:00 ET | On demand from the CLI (`python -m dkc_finance_mart.cli …`) |
+| What | Lands every QBO entity, plus daily snapshots of 7 QBO reports, in AWS as Apache Iceberg tables | Reconciles QBO against Aspire and produces the finance reports |
+| Runs | AWS Glue + Step Functions: entities daily 05:00 ET, reports 07:00 ET | On demand from the CLI (`python -m dkc_finance_mart.cli …`) |
 | Reads | QBO API (incremental after the first backfill) | Live QBO + Aspire APIs |
 | Writes | `qbo_bronze` / `qbo_silver` Iceberg tables (Athena, `us-east-2`) | Workbooks, HTML and CSV in `analytics/out/` |
 | Deployed by | GitHub Actions + Terraform | nothing to deploy |
@@ -36,13 +36,14 @@ src/dkc_finance_mart/
                                     authorize flow, report flattening, shared-token lease
     aspire/                         Aspire API client (OData paging)
   pipeline/                       QBO -> bronze -> silver: registry, run modes, extract,
-                                  flatten, Spark SQL builders, Glue runtime helpers
+                                  flatten, report snapshots, Spark SQL builders, Glue runtime helpers
   analytics/                      reconciliation extracts and report writers
 
 pipeline/                         everything deploy-time for the data pipeline
   README.md                         deployment and operations guide
   config/qbo_entities.yml           which QBO entities to ingest, and how
-  glue/jobs/                        Glue entrypoints: qbo_extract, qbo_merge, qbo_quality
+  config/qbo_reports.yml            which QBO reports to snapshot daily, and with which dates
+  glue/jobs/                        Glue entrypoints: qbo_extract, qbo_merge, qbo_quality, qbo_reports
   infra/terraform/                  bootstrap, shared, modules/qbo_pipeline, envs/{dev,prod}
   docs/design/                      design doc (HTML) + the 2026-12-01 entity probe
 
@@ -52,7 +53,7 @@ analytics/                        everything for the reconciliation workflow
   out/                              generated reports (git-ignored)
 
 tests/
-  pipeline/                       registry, run modes, extract, flatten, lease, SQL
+  pipeline/                       registry, run modes, extract, flatten, report snapshots, lease, SQL
   analytics/                      the extracts
 .github/workflows/                ci.yml (PRs), deploy.yml (main -> dev -> prod)
 ```

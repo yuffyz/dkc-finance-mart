@@ -61,7 +61,7 @@ jobs:
           mkdir -p bundle/dist bundle/glue/jobs bundle/config
           cp dist/*.whl bundle/dist/
           cp pipeline/glue/jobs/*.py bundle/glue/jobs/
-          cp pipeline/config/qbo_entities.yml config/accounts.yml bundle/config/
+          cp pipeline/config/qbo_entities.yml pipeline/config/qbo_reports.yml config/accounts.yml bundle/config/
       - uses: actions/upload-artifact@v4
         with:
           name: bundle
@@ -99,6 +99,7 @@ jobs:
             -var "wheel_name=${{ needs.build.outputs.wheel_name }}" \
             -var 'alert_emails=${{ vars.ALERT_EMAILS || '[]' }}'
           echo "SFN_ARN=$(terraform output -raw state_machine_arn)" >> "$GITHUB_ENV"
+          echo "REPORTS_SFN_ARN=$(terraform output -raw reports_state_machine_arn)" >> "$GITHUB_ENV"
       - name: Smoke run (Account, Class)
         # Backfills on a fresh environment, incremental afterwards. Uses the
         # shared production token, so it waits on the API lease if prod is running.
@@ -114,6 +115,26 @@ jobs:
             sleep 30
           done
           echo "Smoke run status: $status"
+          if [ "$status" != "SUCCEEDED" ]; then
+            aws stepfunctions get-execution-history --execution-arn "$arn" --reverse-order --max-items 5 \
+              --query 'events[].[type, executionFailedEventDetails.cause, taskFailedEventDetails.cause]' --output text || true
+            exit 1
+          fi
+
+      - name: Smoke run (report snapshots)
+        # All reports, as of yesterday. Waits on the API lease like the entity run.
+        run: |
+          arn=$(aws stepfunctions start-execution --state-machine-arn "$REPORTS_SFN_ARN" \
+            --name "smoke-${GITHUB_SHA::12}-${GITHUB_RUN_ATTEMPT}" \
+            --input '{"as_of":"yesterday"}' \
+            --query executionArn --output text)
+          echo "Started $arn"
+          for i in $(seq 1 120); do
+            status=$(aws stepfunctions describe-execution --execution-arn "$arn" --query status --output text)
+            [ "$status" != "RUNNING" ] && break
+            sleep 30
+          done
+          echo "Reports smoke run status: $status"
           if [ "$status" != "SUCCEEDED" ]; then
             aws stepfunctions get-execution-history --execution-arn "$arn" --reverse-order --max-items 5 \
               --query 'events[].[type, executionFailedEventDetails.cause, taskFailedEventDetails.cause]' --output text || true

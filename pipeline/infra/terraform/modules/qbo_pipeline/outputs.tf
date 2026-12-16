@@ -2,6 +2,10 @@ output "state_machine_arn" {
   value = aws_sfn_state_machine.ingest.arn
 }
 
+output "reports_state_machine_arn" {
+  value = aws_sfn_state_machine.reports.arn
+}
+
 output "lake_bucket" {
   value = aws_s3_bucket.lake.bucket
 }
@@ -23,6 +27,7 @@ output "glue_jobs" {
     extract = aws_glue_job.extract.name
     merge   = aws_glue_job.merge.name
     quality = aws_glue_job.quality.name
+    reports = aws_glue_job.reports.name
   }
 }
 

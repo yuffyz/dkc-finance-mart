@@ -256,14 +256,14 @@ footer { margin-top: 64px; font-size: 0.82rem; color: var(--muted); }
 
 <h3>Report endpoints (not entities, snapshot only)</h3>
 <div class="table-wrap"><table>
-  <thead><tr><th>Report</th><th>Use</th><th>Cadence</th></tr></thead>
+  <thead><tr><th>Report</th><th>Use</th><th>Daily snapshot (as of yesterday)</th></tr></thead>
   <tbody>
-    <tr><td>TrialBalance</td><td>Ties the silver GL rebuild to QBO</td><td>daily (as of yesterday) + month-end</td></tr>
-    <tr><td>BalanceSheet</td><td>Existing <code>cash-flow</code> / <code>over-under</code> inputs</td><td>daily + month-end</td></tr>
-    <tr><td>ProfitAndLoss</td><td>Month-end</td><td>month-end</td></tr>
-    <tr><td>AgedReceivableDetail / AgedPayableDetail</td><td>AR/AP aging extracts</td><td>weekly + month-end</td></tr>
-    <tr><td>GeneralLedger</td><td>Line-level audit trail, already parsed by <code>qbo/reports.py</code></td><td>month-end, per month</td></tr>
-    <tr><td>CustomerBalance</td><td>AR roll-forward (<code>Aspire System</code> row)</td><td>month-end</td></tr>
+    <tr><td>TrialBalance</td><td>Ties the silver GL rebuild to QBO</td><td>fiscal YTD</td></tr>
+    <tr><td>BalanceSheet</td><td>Existing <code>cash-flow</code> / <code>over-under</code> inputs</td><td>as of</td></tr>
+    <tr><td>ProfitAndLoss</td><td>Month and year to date</td><td>MTD, YTD</td></tr>
+    <tr><td>AgedReceivableDetail / AgedPayableDetail</td><td>AR/AP aging extracts</td><td>as of</td></tr>
+    <tr><td>GeneralLedger</td><td>Line-level audit trail</td><td>MTD + the whole prior month</td></tr>
+    <tr><td>CustomerBalance</td><td>AR roll-forward (<code>Aspire System</code> row)</td><td>as of</td></tr>
   </tbody>
 </table></div>
 
@@ -479,7 +479,7 @@ Estimate:     {enabled: false}      # 0 rows today</code></pre>
     <tr><td>run_id</td><td>string</td></tr>
   </tbody>
 </table></div>
-<p><code>qbo_bronze.raw_report</code> holds <code>(report_name, params_json, as_of, payload, extracted_at, run_id)</code> and is partitioned by <code>report_name, as_of</code>.</p>
+<p>Raw report responses are kept as gzipped JSON (request params, run id, payload) at <code>bronze/qbo/_reports/&lt;Report&gt;/snapshot_date=&lt;d&gt;/&lt;variant&gt;.json.gz</code>, not in an Iceberg table.</p>
 <p>The JSONL files under <code>bronze/qbo/</code> are the replay source. The Iceberg bronze tables make them queryable. Retention: 400 days, through an S3 lifecycle rule and Iceberg <code>expire_snapshots</code>.</p>
 
 <h3>Silver: headers</h3>
@@ -561,7 +561,7 @@ Estimate:     {enabled: false}      # 0 rows today</code></pre>
 <p>SCD2 history of <code>account</code> (renames matter, see the <code>accounts.yml</code> comment) is cheap to derive later from Iceberg snapshots or bronze. It is not built in v1.</p>
 
 <h3>Silver: report snapshots</h3>
-<p><code>report_trial_balance</code>, <code>report_balance_sheet</code>, <code>report_profit_and_loss</code>, <code>report_aged_receivable_detail</code>, <code>report_aged_payable_detail</code>, <code>report_general_ledger</code>, <code>report_customer_balance</code>. Rows are flattened with <code>qbo/reports.py</code> (<code>iter_data_rows</code>, <code>iter_ledger_lines</code>) and keyed by <code>(as_of, row path)</code>. Each run overwrites its <code>as_of</code> partition.</p>
+<p><code>rpt_trial_balance</code>, <code>rpt_balance_sheet</code>, <code>rpt_profit_and_loss</code>, <code>rpt_aged_receivable_detail</code>, <code>rpt_aged_payable_detail</code>, <code>rpt_general_ledger</code>, <code>rpt_customer_balance</code>, loaded daily by the separate <code>qbo-reports-&lt;env&gt;</code> state machine (07:00 ET). <code>pipeline/reports.py</code> flattens the section tree generically: one row per Data, Summary or amount-bearing Header row, with <code>snapshot_date</code>, <code>variant</code>, <code>section_path</code>, <code>row_type</code>, one typed column per report column and <code>&lt;column&gt;_id</code> for QBO ids. Tables are partitioned by <code>snapshot_date</code>; each run overwrites its own date. TB balance, BS assets = L+E and row-sum = TOTAL are checked before anything is written.</p>
 
 <h3>Gold: the Excel-facing layer</h3>
 <p>Excel users only see <code>qbo_gold</code>. Bronze and silver are not granted to them. Gold objects are Athena <strong>views</strong> over silver, so they always show the latest merged data, with no extra job and nothing to refresh. They are shaped for Power Query:</p>
@@ -679,7 +679,7 @@ tests/pipeline/                         # test_flatten, test_extract, test_regis
     <tr><td><code>aws_glue_job</code> ×3</td><td>glue_version 5.x, <code>--datalake-formats iceberg</code>, <code>--additional-python-modules s3://dkc-artifacts/qbo/&lt;sha&gt;/dkc_finance_mart.whl</code>, <code>--conf spark.sql.catalog.glue_catalog=…</code>, <code>max_concurrent_runs</code> 4 for merge, timeout 60</td></tr>
     <tr><td>Iceberg maintenance</td><td>compaction, snapshot expiry (7d) and orphan-file cleanup run in <code>qbo_quality</code> on the weekly execution. <code>aws_glue_catalog_table_optimizer</code> needs the tables at plan time, and the jobs create them</td></tr>
     <tr><td><code>aws_sfn_state_machine</code></td><td>ASL from <code>templatefile()</code>; X-Ray + CloudWatch logs (ERROR level); 4h timeout; skips merges for entities with no changes</td></tr>
-    <tr><td><code>aws_scheduler_schedule</code> ×2</td><td><code>cron(0 5 * * ? *)</code> daily, <code>cron(0 6 ? * SUN *)</code> weekly (a month-end schedule comes with the report snapshots in phase 4); <code>schedule_expression_timezone = "America/New_York"</code>; input <code>{"mode":"auto"}</code> (weekly adds <code>"id_sweep":true</code> and reports); gated by <code>schedule_enabled</code> (off in dev)</td></tr>
+    <tr><td><code>aws_scheduler_schedule</code> ×2</td><td><code>cron(0 5 * * ? *)</code> daily, <code>cron(0 6 ? * SUN *)</code> weekly, plus <code>qbo-reports-daily-&lt;env&gt;</code> <code>cron(0 7 * * ? *)</code> for report snapshots; <code>schedule_expression_timezone = "America/New_York"</code>; input <code>{"mode":"auto"}</code> (weekly adds <code>"id_sweep":true</code> and reports); gated by <code>schedule_enabled</code> (off in dev)</td></tr>
     <tr><td><code>aws_dynamodb_table</code> qbo-ingest-state-&lt;env&gt;</td><td>watermarks; on-demand, PITR</td></tr>
     <tr><td><code>aws_sns_topic</code> + subscriptions</td><td>alerts</td></tr>
     <tr><td><code>aws_cloudwatch_metric_alarm</code></td><td>SFN <code>ExecutionsFailed</code>, freshness, token age</td></tr>
@@ -765,7 +765,7 @@ tests/pipeline/                         # test_flatten, test_extract, test_regis
     <div class="badge">4</div>
     <div>
       <h4>Reports + gold + Excel</h4>
-      <p>Report snapshots, gold views (<a href="#tables">§4</a>), TB tie, FinanceAnalyst access, ODBC DSN guide, starter <code>excel/QBO_Mart.xlsx</code>.</p>
+      <p>Report snapshots (built: daily, 2026-12-16), gold views (<a href="#tables">§4</a>), TB tie, FinanceAnalyst access, ODBC DSN guide, starter <code>excel/QBO_Mart.xlsx</code>.</p>
       <p class="done">A finance user refreshes the starter workbook from Excel; <code>trial_balance_monthly</code> for 2026-10 matches the QBO TrialBalance report.</p>
     </div>
   </div>

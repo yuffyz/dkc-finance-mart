@@ -60,6 +60,10 @@ output "state_machine_arn" {
   value = module.pipeline.state_machine_arn
 }
 
+output "reports_state_machine_arn" {
+  value = module.pipeline.reports_state_machine_arn
+}
+
 output "lake_bucket" {
   value = module.pipeline.lake_bucket
 }

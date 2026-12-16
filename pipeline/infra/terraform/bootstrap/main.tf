@@ -238,8 +238,8 @@ data "aws_iam_policy_document" "deploy" {
     sid     = "Orchestration"
     actions = ["states:*", "scheduler:*", "sns:*", "athena:*"]
     resources = [
-      "arn:aws:states:${var.region}:${var.account_id}:stateMachine:qbo-ingest-${each.key}",
-      "arn:aws:states:${var.region}:${var.account_id}:execution:qbo-ingest-${each.key}:*",
+      "arn:aws:states:${var.region}:${var.account_id}:stateMachine:qbo-*-${each.key}",
+      "arn:aws:states:${var.region}:${var.account_id}:execution:qbo-*-${each.key}:*",
       "arn:aws:scheduler:${var.region}:${var.account_id}:schedule/default/qbo-*-${each.key}",
       "arn:aws:sns:${var.region}:${var.account_id}:qbo-ingest-alerts-${each.key}",
       "arn:aws:athena:${var.region}:${var.account_id}:workgroup/dkc-finance-${each.key}",
@@ -253,7 +253,7 @@ data "aws_iam_policy_document" "deploy" {
       "cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:TagResource", "cloudwatch:UntagResource",
     ]
     resources = [
-      "arn:aws:logs:${var.region}:${var.account_id}:log-group:/aws/vendedlogs/states/qbo-ingest-${each.key}*",
+      "arn:aws:logs:${var.region}:${var.account_id}:log-group:/aws/vendedlogs/states/qbo-*-${each.key}*",
       "arn:aws:cloudwatch:${var.region}:${var.account_id}:alarm:qbo-*-${each.key}",
     ]
   }
