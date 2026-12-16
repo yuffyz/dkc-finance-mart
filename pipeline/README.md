@@ -173,7 +173,10 @@ EOF
 gh api -X POST repos/yuffyz/dkc-finance-mart/environments/prod/deployment-branch-policies -f name=main
 ```
 
-The deploy roles trust only `repo:yuffyz/dkc-finance-mart:environment:<env>`,
+The deploy roles trust only the `<env>` environment of this repo: subject
+`repo:yuffyz/dkc-finance-mart:environment:<env>`, or the immutable form GitHub
+actually issues here, `repo:yuffyz@27201329/dkc-finance-mart@1331307358:environment:<env>`
+(check with `gh api repos/yuffyz/dkc-finance-mart/actions/oidc/customization/sub`),
 so the branch policy above is what limits deploys to `main`. (Branch policies
 on a private repo need GitHub Pro or higher.)
 

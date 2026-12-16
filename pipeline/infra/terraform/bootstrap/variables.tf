@@ -15,3 +15,9 @@ variable "github_repo" {
   type        = string
   default     = "yuffyz/dkc-finance-mart"
 }
+
+variable "github_immutable_sub_prefix" {
+  description = "Immutable OIDC subject prefix GitHub uses for this repo (sub_claim_prefix from the oidc/customization/sub API). Empty to trust only the classic form."
+  type        = string
+  default     = "repo:yuffyz@27201329/dkc-finance-mart@1331307358"
+}

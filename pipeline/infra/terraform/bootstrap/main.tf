@@ -28,7 +28,10 @@ provider "aws" {
 
 locals {
   state_bucket = "dkc-tfstate-${var.account_id}"
-  repo_sub     = "repo:${var.github_repo}"
+  # GitHub may sign the OIDC sub with either the classic "repo:owner/name" form
+  # or the immutable "repo:owner@id/name@id" form (this repo uses the latter;
+  # see `gh api repos/OWNER/REPO/actions/oidc/customization/sub`). Trust both.
+  repo_subs = distinct(compact(["repo:${var.github_repo}", var.github_immutable_sub_prefix]))
   envs = {
     dev  = { db_prefix = "dev_", artifacts_write = true }
     prod = { db_prefix = "", artifacts_write = false }
@@ -126,7 +129,7 @@ data "aws_iam_policy_document" "trust_plan" {
     condition {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["${local.repo_sub}:*"]
+      values   = [for s in local.repo_subs : "${s}:*"]
     }
   }
 }
@@ -176,7 +179,7 @@ data "aws_iam_policy_document" "trust_deploy" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["${local.repo_sub}:environment:${each.key}"]
+      values   = [for s in local.repo_subs : "${s}:environment:${each.key}"]
     }
   }
 }
