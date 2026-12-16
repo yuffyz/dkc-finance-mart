@@ -582,7 +582,7 @@ Estimate:     {enabled: false}      # 0 rows today</code></pre>
     <tr><td><code>bills</code>, <code>payments</code>, <code>deposits</code>, <code>vendors</code>, <code>customers</code>, <code>accounts</code></td><td>header / dimension, PII columns omitted</td><td>ad-hoc lookups</td></tr>
   </tbody>
 </table></div>
-<p><code>gl_detail</code> is checked against <code>report_trial_balance</code> (<a href="#quality">§5</a>).</p>
+<p><code>gl_detail</code> is checked against <code>rpt_trial_balance</code> daily by <code>tb_tie_check</code>.</p>
 
 <h3>Excel connection</h3>
 <ul>
@@ -765,7 +765,7 @@ tests/pipeline/                         # test_flatten, test_extract, test_regis
     <div class="badge">4</div>
     <div>
       <h4>Reports + gold + Excel</h4>
-      <p>Report snapshots (built: daily, 2026-12-16), gold views (<a href="#tables">§4</a>), TB tie, FinanceAnalyst access, ODBC DSN guide, starter <code>excel/QBO_Mart.xlsx</code>.</p>
+      <p>Report snapshots, gold views (<a href="#tables">§4</a>) and the daily TB tie are built (2026-12-16; <code>pipeline/gold/views/</code>, every account ties). Still to do: FinanceAnalyst access, ODBC DSN guide, starter <code>excel/QBO_Mart.xlsx</code>.</p>
       <p class="done">A finance user refreshes the starter workbook from Excel; <code>trial_balance_monthly</code> for 2026-10 matches the QBO TrialBalance report.</p>
     </div>
   </div>

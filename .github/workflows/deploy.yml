@@ -15,6 +15,7 @@ on:
       - "src/**"
       - "pipeline/glue/**"
       - "pipeline/config/**"
+      - "pipeline/gold/**"
       - "config/accounts.yml"
       - "pipeline/infra/terraform/envs/**"
       - "pipeline/infra/terraform/modules/**"
@@ -100,6 +101,14 @@ jobs:
             -var 'alert_emails=${{ vars.ALERT_EMAILS || '[]' }}'
           echo "SFN_ARN=$(terraform output -raw state_machine_arn)" >> "$GITHUB_ENV"
           echo "REPORTS_SFN_ARN=$(terraform output -raw reports_state_machine_arn)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Gold views (dev)
+        # Dev silver holds only the smoke entities, so views over absent tables are skipped.
+        run: |
+          pip install --quiet -e . boto3
+          python -m dkc_finance_mart.pipeline.gold --env dev --allow-missing
       - name: Smoke run (Account, Class)
         # Backfills on a fresh environment, incremental afterwards. Uses the
         # shared production token, so it waits on the API lease if prod is running.
@@ -169,3 +178,11 @@ jobs:
             -var "artifact_sha=${{ github.sha }}" \
             -var "wheel_name=${{ needs.build.outputs.wheel_name }}" \
             -var 'alert_emails=${{ vars.ALERT_EMAILS || '[]' }}'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Gold views (prod)
+        run: |
+          pip install --quiet -e . boto3
+          python -m dkc_finance_mart.pipeline.gold --env prod
+          python -m dkc_finance_mart.pipeline.gold --env prod --check

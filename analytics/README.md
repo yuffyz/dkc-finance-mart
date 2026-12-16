@@ -56,6 +56,23 @@ token, so run `authorize` first.
 `over-under` exits **0** on a tie, **2** on a variance, so a scheduler can gate
 on it.
 
+### The QBO mart in Excel (`gold-workbook`)
+
+```bash
+aws login --profile dkc                                          # AWS sign-in, not the QBO token
+PYTHONPATH=src python -m dkc_finance_mart.cli gold-workbook      # ~2 min
+open analytics/out/QBO_Mart_prod_$(date +%F).xlsx
+```
+
+Exports the `qbo_gold` views built by the data pipeline (GL detail for the
+current and prior year, monthly trial balance, AR/AP open items, cash activity,
+over/under by month, invoices, bills, payments, deposits, customers, vendors,
+accounts and the TB tie check) to one workbook, one Excel table per sheet,
+typed so PivotTables work directly. Pick sheets with
+`--views trial_balance_monthly,ar_open_items`; `--views gl_detail` adds all GL
+history (~420k rows). Re-run to refresh. The data is as of the pipeline's last
+05:00 run; the AR/AP sheets are as of the last 07:00 report snapshot (yesterday).
+
 ### Verify the sign convention on the first run
 
 QBO reports liability balances positive-when-credit. Aspire's

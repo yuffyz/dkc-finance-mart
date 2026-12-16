@@ -266,6 +266,45 @@ aws stepfunctions start-execution --state-machine-arn "$SFN" --input '<json>'
 Dev has no schedule. Start dev runs by hand, and keep them small: dev uses the
 production token and waits for prod on the lease.
 
+### Gold views
+
+`qbo_gold` holds Athena views over silver, defined in `pipeline/gold/views/*.sql`
+and applied by the deploy workflow after `terraform apply` (dev skips views whose
+source tables it does not have). Views always show the latest merged data;
+there is nothing to refresh.
+
+| View | Grain |
+|---|---|
+| `gl_detail` | one GL posting: both sides of every transaction, rebuilt from silver (AP/AR/bank/sales tax sides included), `debit` / `credit` / `net_amount`, period, account, class, location, entity |
+| `gl_detail_recent` | `gl_detail` for the current and prior year (sized for a sheet) |
+| `trial_balance_monthly` | account × month: activity and closing `balance` exactly as QBO's TrialBalance shows it (P&L accounts reset each year; prior-year income closed into Retained Earnings) |
+| `tb_tie_check` | accounts where the rebuilt balance differs from the latest `rpt_trial_balance` snapshot; **empty = ties to the cent** |
+| `ar_open_items`, `ap_open_items` | open items with aging bucket, from the latest QBO aging-detail snapshot |
+| `cash_activity` | bank postings with running balance; operating accounts and internal transfers flagged (`config/accounts.yml`) |
+| `over_under_monthly` | the Over/Under Aspire plug by month: JE movement, other movement (should be zero), closing balance |
+| `invoices`, `bills`, `payments`, `deposits`, `customers`, `vendors`, `accounts` | flat lists; customer/vendor contact details left out |
+
+`gl_detail` assumes a few accounts QBO posts to implicitly (AR 90, AP 92,
+Undeposited Funds 30, Sales Tax Payable 199, Uncategorized Income 205 for one
+amount-only 2020 invoice line); they are listed at the top of
+`10_gl_detail.sql`. The daily report job runs `tb_tie_check` after each
+TrialBalance snapshot and fails (SNS) on any mismatch; at the first run on
+2026-12-16 all 417,965 postings balanced and every account matched.
+
+By hand:
+
+```bash
+python -m dkc_finance_mart.pipeline.gold --env prod            # (re)apply every view
+python -m dkc_finance_mart.pipeline.gold --env prod --check    # TB tie; exit 1 on a mismatch
+python -m dkc_finance_mart.pipeline.gold --env prod --print    # rendered SQL only
+python -m dkc_finance_mart.cli gold-workbook                   # every view -> one .xlsx (analytics/out/)
+```
+
+Adding a view: drop a `NN_name.sql` file with one `CREATE OR REPLACE VIEW
+${gold}.name AS ...` (placeholders: `${silver}`, `${gold}`, and account names
+from `config/accounts.yml`; write a literal `$` as `$$`). Files apply in name
+order, so a view that reads another sorts after it.
+
 ### Report snapshots
 
 The `qbo-reports-<env>` state machine runs daily at 07:00 ET (prod only) and
@@ -366,12 +405,11 @@ by the failed run, so it resumes from the last good watermarks.
 
 These are in the design but not in this deployment:
 
-- **Gold views and Excel access** (design phase 4): `qbo_gold` exists but is
-  empty. That phase also needs the FinanceAnalyst permission set, Lake
-  Formation grants and the ODBC guide.
-- **Trial balance vs silver tie check**: rebuilding balances from the silver
-  `*_line` tables and comparing them to `rpt_trial_balance`. The report
-  snapshots it needs are now loaded daily.
+- **Live Excel connection and shared access** (rest of design phase 4): an
+  Athena ODBC DSN for Excel, the FinanceAnalyst permission set and Lake
+  Formation grants limiting analysts to `qbo_gold`. Until then the gold views
+  reach Excel through `gold-workbook` (see [Gold views](#gold-views)), run by
+  someone with access to the AWS account.
 - **Glue table optimizers.** Their Terraform resource needs the tables to
   exist at plan time, and the jobs create them. The weekly run does
   compaction, snapshot expiry and orphan cleanup instead (`qbo_quality.py

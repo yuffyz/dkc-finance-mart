@@ -33,6 +33,8 @@ resource "aws_glue_job" "reports" {
     "--lease_table"      = var.lease_table_name
     "--client_secret_id" = var.client_secret_name
     "--silver_db"        = local.silver_db
+    "--gold_db"          = local.gold_db
+    "--athena_workgroup" = aws_athena_workgroup.finance.name
     "--warehouse"        = local.warehouse
     "--as_of"            = "yesterday"
     "--reports"          = "[]"
@@ -88,7 +90,7 @@ resource "aws_sfn_state_machine" "reports" {
         Parameters = {
           TopicArn    = aws_sns_topic.alerts.arn
           Subject     = "QBO report snapshot failed (${var.env})"
-          "Message.$" = "States.Format('Execution {} failed. No report rows were written for this snapshot date; rerun the state machine with the same as_of. Error: {}', $$.Execution.Id, States.JsonToString($.error))"
+          "Message.$" = "States.Format('Execution {} failed. A report tie-out failure writes nothing; a TB tie failure (gold.tb_tie_check) is raised after the snapshot is written. Rerun with the same as_of once fixed. Error: {}', $$.Execution.Id, States.JsonToString($.error))"
         }
         ResultPath = null
         Next       = "Failed"

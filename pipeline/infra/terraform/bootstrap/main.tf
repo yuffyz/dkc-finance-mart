@@ -212,6 +212,8 @@ data "aws_iam_policy_document" "deploy" {
     actions = [
       "glue:CreateJob", "glue:UpdateJob", "glue:DeleteJob", "glue:TagResource", "glue:UntagResource",
       "glue:CreateDatabase", "glue:UpdateDatabase", "glue:DeleteDatabase", "glue:DeleteTable",
+      # Athena CREATE OR REPLACE VIEW writes the view into the catalog (gold layer).
+      "glue:CreateTable", "glue:UpdateTable",
     ]
     resources = [
       "arn:aws:glue:${var.region}:${var.account_id}:catalog",

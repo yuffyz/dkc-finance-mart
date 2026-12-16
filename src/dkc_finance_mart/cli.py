@@ -4,6 +4,7 @@
     python -m dkc_finance_mart.cli doctor
     python -m dkc_finance_mart.cli over-under 2026-01 [--json] [--tolerance 1.00]
     python -m dkc_finance_mart.cli cash-recon [--week-start 2026-09-21] [--params ...]
+    python -m dkc_finance_mart.cli gold-workbook [--views a,b] [--env prod|dev] [--out FILE]
 """
 
 from __future__ import annotations
@@ -406,6 +407,17 @@ def _cmd_ap_aging(args) -> int:
     return 0 if aging.tied in (True, None) else 2
 
 
+def _cmd_gold_workbook(args) -> int:
+    from pathlib import Path
+
+    from .analytics import gold_workbook
+
+    views = [v.strip() for v in args.views.split(",") if v.strip()] if args.views else None
+    path, _ = gold_workbook.run(args.env, views, Path(args.out) if args.out else None)
+    print(f"\n  workbook written: {path}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="dkc-finance-mart")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -583,6 +595,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--json", action="store_true")
 
+    gw = sub.add_parser(
+        "gold-workbook", help="export the qbo_gold views to one Excel workbook (needs AWS sign-in)"
+    )
+    gw.add_argument("--env", default="prod", choices=["prod", "dev"])
+    gw.add_argument("--views", default=None,
+                    help="comma list of gold views (default: every view except full gl_detail)")
+    gw.add_argument("--out", default=None,
+                    help="workbook path (default: analytics/out/QBO_Mart_<env>_<date>.xlsx)")
+
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING,
@@ -600,6 +621,7 @@ def main(argv: list[str] | None = None) -> int:
         "cash-recon": _cmd_cash_recon,
         "cash-flow-import": _cmd_cash_flow_import,
         "ap-aging": _cmd_ap_aging,
+        "gold-workbook": _cmd_gold_workbook,
     }
     try:
         return handlers[args.command](args)

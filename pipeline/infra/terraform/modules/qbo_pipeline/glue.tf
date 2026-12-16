@@ -74,6 +74,13 @@ data "aws_iam_policy_document" "glue" {
     resources = [var.lease_table_arn]
   }
   statement {
+    # qbo-reports runs the TB tie check (gold.tb_tie_check) through Athena after
+    # each snapshot. Results land in the lake bucket's athena-results/ prefix.
+    sid       = "AthenaTieCheck"
+    actions   = ["athena:StartQueryExecution", "athena:GetQueryExecution", "athena:GetQueryResults", "athena:GetWorkGroup"]
+    resources = [aws_athena_workgroup.finance.arn]
+  }
+  statement {
     sid       = "IngestState"
     actions   = ["dynamodb:GetItem"]
     resources = [aws_dynamodb_table.state.arn]

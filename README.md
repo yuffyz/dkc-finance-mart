@@ -8,7 +8,7 @@ repo holds two separate workflows that share one set of source connectors:
 | What | Lands every QBO entity, plus daily snapshots of 7 QBO reports, in AWS as Apache Iceberg tables | Reconciles QBO against Aspire and produces the finance reports |
 | Runs | AWS Glue + Step Functions: entities daily 05:00 ET, reports 07:00 ET | On demand from the CLI (`python -m dkc_finance_mart.cli …`) |
 | Reads | QBO API (incremental after the first backfill) | Live QBO + Aspire APIs |
-| Writes | `qbo_bronze` / `qbo_silver` Iceberg tables (Athena, `us-east-2`) | Workbooks, HTML and CSV in `analytics/out/` |
+| Writes | `qbo_bronze` / `qbo_silver` Iceberg tables and `qbo_gold` views (Athena, `us-east-2`) | Workbooks, HTML and CSV in `analytics/out/` |
 | Deployed by | GitHub Actions + Terraform | nothing to deploy |
 | Start here | [`pipeline/README.md`](pipeline/README.md) | [`analytics/README.md`](analytics/README.md) |
 
@@ -17,7 +17,7 @@ repo holds two separate workflows that share one set of source connectors:
                  │ config + secrets · QBO client / OAuth / token lease · Aspire client   │
                  └───────────────┬───────────────────────────────────────┬───────────────┘
                                  │                                       │
-   pipeline:  QBO ─► Glue extract ─► S3 bronze ─► Glue merge ─► Iceberg silver ─► Athena (─► Excel, planned)
+   pipeline:  QBO ─► Glue extract ─► S3 bronze ─► Glue merge ─► Iceberg silver ─► Athena gold views ─► Excel
    analytics: QBO + Aspire ─► CLI extracts ─► reconciliation workbooks / HTML / CSV
 ```
 
@@ -36,14 +36,16 @@ src/dkc_finance_mart/
                                     authorize flow, report flattening, shared-token lease
     aspire/                         Aspire API client (OData paging)
   pipeline/                       QBO -> bronze -> silver: registry, run modes, extract,
-                                  flatten, report snapshots, Spark SQL builders, Glue runtime helpers
-  analytics/                      reconciliation extracts and report writers
+                                  flatten, report snapshots, gold view rendering, Spark SQL builders,
+                                  Glue runtime helpers
+  analytics/                      reconciliation extracts, report writers, gold-workbook export
 
 pipeline/                         everything deploy-time for the data pipeline
   README.md                         deployment and operations guide
   config/qbo_entities.yml           which QBO entities to ingest, and how
   config/qbo_reports.yml            which QBO reports to snapshot daily, and with which dates
   glue/jobs/                        Glue entrypoints: qbo_extract, qbo_merge, qbo_quality, qbo_reports
+  gold/views/                       qbo_gold Athena views (GL detail, monthly TB, aging, cash, ...)
   infra/terraform/                  bootstrap, shared, modules/qbo_pipeline, envs/{dev,prod}
   docs/design/                      design doc (HTML) + the 2026-12-01 entity probe
 
@@ -53,7 +55,7 @@ analytics/                        everything for the reconciliation workflow
   out/                              generated reports (git-ignored)
 
 tests/
-  pipeline/                       registry, run modes, extract, flatten, report snapshots, lease, SQL
+  pipeline/                       registry, run modes, extract, flatten, report snapshots, gold, lease, SQL
   analytics/                      the extracts
 .github/workflows/                ci.yml (PRs), deploy.yml (main -> dev -> prod)
 ```

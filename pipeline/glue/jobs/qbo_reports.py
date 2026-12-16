@@ -9,9 +9,13 @@ report fails the job and nothing is written for any report.
 Writes are idempotent: qbo_silver.rpt_<report> is overwritten for
 snapshot_date = <as_of> only, in one Iceberg commit per table.
 
+Then, if TrialBalance was part of the run, the TB tie check runs through Athena
+(gold.tb_tie_check: the mart's rebuilt GL against this snapshot). Any mismatch
+fails the job, after the snapshot is written, so the alert carries the diff.
+
 Arguments:
   --env --run_id --as_of (YYYY-MM-DD, or '' / 'yesterday') --reports (JSON list, [] = all)
-  --lake_bucket --silver_db --warehouse --lease_table --client_secret_id
+  --lake_bucket --silver_db --gold_db --athena_workgroup --warehouse --lease_table --client_secret_id
   --reports_file --accounts_file   (s3:// URIs of the build's config files)
 """
 
@@ -28,13 +32,13 @@ from awsglue.utils import getResolvedOptions
 from dkc_finance_mart.connectors.config import load_settings
 from dkc_finance_mart.connectors.qbo.client import QBOClient
 from dkc_finance_mart.connectors.qbo.lease import ApiLease
-from dkc_finance_mart.pipeline import reports, runtime, sql
+from dkc_finance_mart.pipeline import gold, reports, runtime, sql
 from dkc_finance_mart.pipeline.flatten import ddl
 
 log = logging.getLogger("qbo_reports")
 
 ARGS = [
-    "JOB_NAME", "env", "run_id", "as_of", "reports", "lake_bucket", "silver_db", "warehouse",
+    "JOB_NAME", "env", "run_id", "as_of", "reports", "lake_bucket", "silver_db", "gold_db", "athena_workgroup", "warehouse",
     "lease_table", "client_secret_id", "reports_file", "accounts_file",
 ]
 
@@ -121,6 +125,32 @@ def main() -> None:
         df = spark.createDataFrame(rows, ddl(schema))
         df.writeTo(target).overwrite(F.col("snapshot_date") == F.lit(as_of.isoformat()).cast("date"))
         log.info("%s: wrote %d rows for %s", target, len(rows), as_of)
+
+    # 5. TB tie: only meaningful when this run wrote the latest TrialBalance snapshot.
+    if "TrialBalance" in by_report:
+        run_tie_check(args, as_of)
+
+
+def run_tie_check(args, as_of: date) -> None:
+    env = gold.Env(args["env"], args["silver_db"], args["gold_db"], args["athena_workgroup"])
+    try:
+        rows = gold.tie_check(env, boto3.client("athena"))
+    except gold.AthenaError as exc:
+        if "does not exist" in str(exc) or "TABLE_NOT_FOUND" in str(exc):
+            # Gold views are applied by the deploy workflow; dev may not have them
+            # (its silver holds only the smoke entities).
+            log.warning("TB tie check skipped, gold views missing: %s", exc)
+            return
+        raise
+    if rows and rows[0][0] != as_of.isoformat():
+        log.info("TB tie check covers the latest snapshot %s, not %s", rows[0][0], as_of)
+    if rows:
+        detail = "\n  ".join(" | ".join(r) for r in rows[:20])
+        raise reports.ReportCheckFailed(
+            f"TB tie FAILED: {len(rows)} account(s) in {env.gold}.gl_detail differ from QBO's "
+            f"TrialBalance (snapshot_date | account | full name | qbo | mart | diff):\n  {detail}"
+        )
+    log.info("TB tie OK: every account matches QBO's TrialBalance")
 
 
 if __name__ == "__main__":
