@@ -41,7 +41,7 @@ Four Terraform stacks under `pipeline/infra/terraform/`:
 | `bootstrap/` | an admin, once | `qbo/bootstrap.tfstate` | state bucket `dkc-tfstate-429870640818`, GitHub OIDC provider, roles `gha-qbo-plan`, `gha-qbo-deploy-dev`, `gha-qbo-deploy-prod` |
 | `shared/` | an admin, rarely | `qbo/shared.tfstate` | secrets `qbo/dkc/refresh_token` + `qbo/dkc/client`, lease table `qbo-api-lease`, bucket `dkc-artifacts-429870640818` |
 | `envs/dev` | GitHub Actions | `qbo/dev.tfstate` | `modules/qbo_pipeline` with `dev_` databases, **schedule off** |
-| `envs/prod` | GitHub Actions, after approval | `qbo/prod.tfstate` | `modules/qbo_pipeline`, schedule on |
+| `envs/prod` | GitHub Actions, manual run only | `qbo/prod.tfstate` | `modules/qbo_pipeline`, schedule on |
 
 Every stack pins `allowed_account_ids = ["429870640818"]`. If a command runs
 under the wrong profile (your `default` profile is a *different* account),
@@ -145,6 +145,10 @@ Once `doctor` passes, delete the old copy so nothing can use it:
 rm ~/.dkc/qbo__dkc__refresh_token
 ```
 
+The laptop venv needs `pip install -e ".[aws]"` (boto3 plus `botocore[crt]`;
+without crt, boto3 cannot use `aws login` credentials and `doctor` reports
+"Missing Dependency").
+
 From now on the laptop CLI needs a live AWS sign-in. If `doctor` fails with an
 AWS credentials error, run `aws login --profile dkc`; the QBO token itself is
 fine.
@@ -155,7 +159,7 @@ fine.
 gh variable set AWS_ACCOUNT_ID --body 429870640818
 gh variable set ALERT_EMAILS --body '["you@dkc.us"]'     # failure alert recipients (JSON list)
 
-# environments: dev deploys from main only; prod also needs an approver
+# environments: both deploy from main only
 gh api -X PUT repos/yuffyz/dkc-finance-mart/environments/dev \
   --input - <<'EOF'
 {"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
@@ -164,14 +168,18 @@ gh api -X POST repos/yuffyz/dkc-finance-mart/environments/dev/deployment-branch-
 
 gh api -X PUT repos/yuffyz/dkc-finance-mart/environments/prod \
   --input - <<EOF
-{"reviewers": [{"type": "User", "id": $(gh api user --jq .id)}],
- "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
 EOF
 gh api -X POST repos/yuffyz/dkc-finance-mart/environments/prod/deployment-branch-policies -f name=main
 ```
 
 The deploy roles trust only `repo:yuffyz/dkc-finance-mart:environment:<env>`,
-so the branch policy above is what limits deploys to `main`.
+so the branch policy above is what limits deploys to `main`. (Branch policies
+on a private repo need GitHub Pro or higher.)
+
+There is no approval prompt for prod: required reviewers on a private repo need
+GitHub Enterprise. Instead `deploy.yml` never deploys prod on a push; prod only
+deploys when someone with write access starts the workflow by hand (Step 5).
 
 Each SNS email subscriber gets a confirmation email after the first deploy and
 must click the link, or alerts are silently dropped.
@@ -187,8 +195,11 @@ build, `terraform validate` on every stack, and a `terraform plan` for dev
 2. `terraform apply` **dev**
 3. run a smoke execution in dev: `{"mode":"auto","entities":["Account","Class"]}`.
    On a fresh environment that's a backfill; later runs are incremental.
-4. wait for approval on the `prod` environment
-5. `terraform apply` **prod**
+
+and stop there. To deploy **prod**: Actions → deploy → Run workflow, branch
+`main`, target `prod` (or `gh workflow run deploy.yml -f target=prod`). That
+re-runs build, dev and the smoke test for that commit, then `terraform apply`
+**prod**. A rollback is the same manual run on an older commit.
 
 ## Step 6: first production backfill
 

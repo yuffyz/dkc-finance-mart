@@ -640,7 +640,7 @@ pipeline/
 analytics/                              # cash-flow snapshots, generated reports, guide
 .github/workflows/
   ci.yml                                # PR: lint, test, tf fmt/validate/plan
-  deploy.yml                            # main: build → dev apply → smoke → approve → prod
+  deploy.yml                            # main: build → dev apply → smoke; prod on manual run
 tests/pipeline/                         # test_flatten, test_extract, test_registry_runmode, test_lease_sql
 <em>planned (phase 4):</em> pipeline/glue/ddl/gold/*.sql, excel/QBO_Mart.xlsx, docs/excel-odbc-setup.md</code></pre>
 <p><code>flatten.py</code> holds all the shape logic and runs as plain Python, which keeps the testing approach the repo already uses: fixtures, no network, no Spark. The Glue job only calls it inside <code>mapPartitions</code>.</p>
@@ -707,7 +707,7 @@ tests/pipeline/                         # test_flatten, test_extract, test_regis
   <li><code>terraform apply -var artifact_sha=&lt;sha&gt;</code> in <strong>dev</strong>. Job definitions point at the immutable SHA path, so rollback means re-applying the previous SHA.</li>
   <li>Apply <code>glue/ddl/gold/*.sql</code> through Athena (<code>CREATE OR REPLACE VIEW</code>, so it is idempotent). Views are code, versioned and deployed with the jobs.</li>
   <li><strong>Smoke test:</strong> <code>aws stepfunctions start-execution</code> with <code>{"mode":"auto","entities":["Account","Class"]}</code> and wait for <code>SUCCEEDED</code>. That's a backfill on a fresh environment and incremental afterwards, so both paths get exercised over time.</li>
-  <li>GitHub Environment <code>prod</code> with required reviewers acts as the manual gate</li>
+  <li>Prod deploys only from a manual <code>workflow_dispatch</code> run (target <code>prod</code>); required reviewers on a private repo need GitHub Enterprise. The <code>prod</code> environment accepts <code>main</code> only</li>
   <li><code>terraform apply</code> in <strong>prod</strong> with the same SHA, then apply the gold views there</li>
 </ol>
 <p>Schedules are part of the Terraform state, so the deployment also deploys the schedule. A <code>schedule_enabled</code> variable lets dev run on demand only.</p>

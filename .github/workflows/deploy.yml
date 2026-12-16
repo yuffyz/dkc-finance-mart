@@ -1,8 +1,12 @@
 name: deploy
 
-# main -> build -> dev (apply + smoke run) -> manual approval -> prod.
-# Jobs point at the immutable artifact path qbo/<sha>/, so a rollback is
-# re-running this workflow (workflow_dispatch) on an older commit.
+# Push to main -> build -> dev (apply + smoke run). Prod never deploys on push.
+# Prod: Actions > deploy > Run workflow, target = prod. That runs build and dev
+# again for the chosen commit, then prod. (Required reviewers on a private repo
+# need GitHub Enterprise, so the manual run is the approval gate; only repo
+# writers can start it, and the prod environment accepts main only.)
+# Jobs point at the immutable artifact path qbo/<sha>/, so a rollback is a
+# manual run on an older commit.
 
 on:
   push:
@@ -17,6 +21,12 @@ on:
       - "pyproject.toml"
       - ".github/workflows/deploy.yml"
   workflow_dispatch:
+    inputs:
+      target:
+        description: "Deploy through which environment"
+        type: choice
+        options: [dev, prod]
+        default: dev
 
 permissions:
   contents: read
@@ -113,7 +123,8 @@ jobs:
   deploy-prod:
     needs: [build, deploy-dev]
     runs-on: ubuntu-latest
-    environment: prod # required reviewers = the manual gate
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'prod'
+    environment: prod
     permissions:
       contents: read
       id-token: write
