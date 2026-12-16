@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dkc-finance-mart"
+version = "0.1.0"
+description = "QuickBooks Online / Aspire reconciliation extracts and the QBO -> Iceberg ingestion package"
+requires-python = ">=3.11"   # Glue 5.x runs Python 3.11
+dependencies = [
+    "requests>=2.31",
+    "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+aws = ["boto3>=1.34"]
+reports = ["openpyxl>=3.1"]
+dev = ["boto3>=1.34", "openpyxl>=3.1", "pytest>=8.0", "ruff>=0.6", "build>=1.2"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+ignore = ["E501"]

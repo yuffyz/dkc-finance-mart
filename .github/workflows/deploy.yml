@@ -1,0 +1,139 @@
+name: deploy
+
+# main -> build -> dev (apply + smoke run) -> manual approval -> prod.
+# Jobs point at the immutable artifact path qbo/<sha>/, so a rollback is
+# re-running this workflow (workflow_dispatch) on an older commit.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "pipeline/glue/**"
+      - "pipeline/config/**"
+      - "config/accounts.yml"
+      - "pipeline/infra/terraform/envs/**"
+      - "pipeline/infra/terraform/modules/**"
+      - "pyproject.toml"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: 1.15.8
+  AWS_REGION: us-east-2
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      wheel_name: ${{ steps.wheel.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: ruff check src/dkc_finance_mart/pipeline src/dkc_finance_mart/connectors/qbo/lease.py pipeline/glue tests/pipeline
+      - run: pytest -q
+      - run: python -m build --wheel
+      - id: wheel
+        run: echo "name=$(basename dist/*.whl)" >> "$GITHUB_OUTPUT"
+      - name: Stage artifact tree
+        run: |
+          mkdir -p bundle/dist bundle/glue/jobs bundle/config
+          cp dist/*.whl bundle/dist/
+          cp pipeline/glue/jobs/*.py bundle/glue/jobs/
+          cp pipeline/config/qbo_entities.yml config/accounts.yml bundle/config/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle
+          path: bundle/
+
+  deploy-dev:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundle
+          path: bundle/
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/gha-qbo-deploy-dev
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Upload artifacts to qbo/${{ github.sha }}/
+        run: aws s3 sync bundle/ "s3://dkc-artifacts-${{ vars.AWS_ACCOUNT_ID }}/qbo/${{ github.sha }}/" --no-progress
+      - name: terraform apply (dev)
+        working-directory: pipeline/infra/terraform/envs/dev
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve \
+            -var "artifact_sha=${{ github.sha }}" \
+            -var "wheel_name=${{ needs.build.outputs.wheel_name }}" \
+            -var 'alert_emails=${{ vars.ALERT_EMAILS || '[]' }}'
+          echo "SFN_ARN=$(terraform output -raw state_machine_arn)" >> "$GITHUB_ENV"
+      - name: Smoke run (Account, Class)
+        # Backfills on a fresh environment, incremental afterwards. Uses the
+        # shared production token, so it waits on the API lease if prod is running.
+        run: |
+          arn=$(aws stepfunctions start-execution --state-machine-arn "$SFN_ARN" \
+            --name "smoke-${GITHUB_SHA::12}-${GITHUB_RUN_ATTEMPT}" \
+            --input '{"mode":"auto","entities":["Account","Class"]}' \
+            --query executionArn --output text)
+          echo "Started $arn"
+          for i in $(seq 1 120); do
+            status=$(aws stepfunctions describe-execution --execution-arn "$arn" --query status --output text)
+            [ "$status" != "RUNNING" ] && break
+            sleep 30
+          done
+          echo "Smoke run status: $status"
+          if [ "$status" != "SUCCEEDED" ]; then
+            aws stepfunctions get-execution-history --execution-arn "$arn" --reverse-order --max-items 5 \
+              --query 'events[].[type, executionFailedEventDetails.cause, taskFailedEventDetails.cause]' --output text || true
+            exit 1
+          fi
+
+  deploy-prod:
+    needs: [build, deploy-dev]
+    runs-on: ubuntu-latest
+    environment: prod # required reviewers = the manual gate
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/gha-qbo-deploy-prod
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Check artifacts exist
+        run: aws s3 ls "s3://dkc-artifacts-${{ vars.AWS_ACCOUNT_ID }}/qbo/${{ github.sha }}/dist/${{ needs.build.outputs.wheel_name }}"
+      - name: terraform apply (prod)
+        working-directory: pipeline/infra/terraform/envs/prod
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve \
+            -var "artifact_sha=${{ github.sha }}" \
+            -var "wheel_name=${{ needs.build.outputs.wheel_name }}" \
+            -var 'alert_emails=${{ vars.ALERT_EMAILS || '[]' }}'

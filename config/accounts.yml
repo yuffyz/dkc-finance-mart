@@ -34,6 +34,14 @@ accounts:
     - "Inventory Holding-Sub"                        #   6,524.28
     - "Inventory Holding-Equipment"                  #       0.00
 
+  # Operating bank accounts rolled by the weekly cash reconciliation. Names match
+  # extracts.cash_flow.CASH_ACCOUNT_MAP, the accounts behind the forecast's
+  # PCB / WF cash position. Transfers between these two are internal and are
+  # excluded from the forecast-vs-actual comparison.
+  bank:
+    - "Penn Community"                               # 154,965.16 at 8/11/2026
+    - "Wells Fargo Checking-8896"
+
   # Legacy, zeroed out. Kept so a non-zero balance gets noticed.
   legacy_revenue_variance: "Aspire Revenue Variance (Over/Under Prior to Aspire)"
 

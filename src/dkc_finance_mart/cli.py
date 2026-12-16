@@ -3,6 +3,7 @@
     python -m dkc_finance_mart.cli authorize
     python -m dkc_finance_mart.cli doctor
     python -m dkc_finance_mart.cli over-under 2026-01 [--json] [--tolerance 1.00]
+    python -m dkc_finance_mart.cli cash-recon [--week-start 2026-09-21] [--params ...]
 """
 
 from __future__ import annotations
@@ -12,11 +13,11 @@ import json
 import logging
 import sys
 
-from .config import ConfigError, load_settings
+from .connectors.config import ConfigError, load_settings
 
 
 def _cmd_authorize(args) -> int:
-    from .qbo.authorize import REDIRECT_URI, run
+    from .connectors.qbo.authorize import REDIRECT_URI, run
 
     run(redirect_uri=args.redirect_uri or REDIRECT_URI, manual=args.manual)
     return 0
@@ -24,9 +25,9 @@ def _cmd_authorize(args) -> int:
 
 def _cmd_doctor(args) -> int:
     """Check credentials and connectivity without touching business logic."""
-    from .aspire.client import AspireClient
-    from .qbo.client import QBOClient
-    from .qbo.tokens import TokenManager
+    from .connectors.aspire.client import AspireClient
+    from .connectors.qbo.client import QBOClient
+    from .connectors.qbo.tokens import TokenManager
 
     ok = True
     settings = load_settings()
@@ -65,9 +66,9 @@ def _cmd_doctor(args) -> int:
 
 
 def _cmd_over_under(args) -> int:
-    from .aspire.client import AspireClient
-    from .extracts import over_under
-    from .qbo.client import QBOClient
+    from .connectors.aspire.client import AspireClient
+    from .analytics import over_under
+    from .connectors.qbo.client import QBOClient
 
     tie = over_under.run(
         args.period,
@@ -85,9 +86,9 @@ def _cmd_over_under(args) -> int:
 
 
 def _cmd_ap_receipts(args) -> int:
-    from .aspire.client import AspireClient
-    from .extracts import ap_receipts
-    from .qbo.client import QBOClient
+    from .connectors.aspire.client import AspireClient
+    from .analytics import ap_receipts
+    from .connectors.qbo.client import QBOClient
 
     tie = ap_receipts.run(
         args.period,
@@ -104,31 +105,66 @@ def _cmd_ap_receipts(args) -> int:
 
 
 def _cmd_ar_rollforward(args) -> int:
-    from .aspire.client import AspireClient
-    from .extracts import ar_rollforward
-    from .qbo.client import QBOClient
-
-    roll = ar_rollforward.run(
-        args.period,
-        qbo_client=QBOClient(),
-        aspire_client=AspireClient(),
-        tolerance=args.tolerance,
-        as_of=args.as_of,
+    from .connectors.aspire.client import AspireClient
+    from .analytics import ar_rollforward
+    from .analytics.ar_rollforward_report import (
+        Series, month_label, periods_between, status_of, write_html, write_xlsx,
     )
-    if args.json:
-        print(json.dumps(roll.as_dict(), indent=2))
-    else:
-        print(ar_rollforward.format_report(roll))
+    from .connectors.qbo.client import QBOClient
 
-    if not roll.evaluable:
+    qbo, aspire = QBOClient(), AspireClient()
+    periods = periods_between(args.period, args.through or args.period)
+
+    results = []
+    for period in periods:
+        if len(periods) > 1:
+            print(f"  {period} ...", flush=True)
+        results.append(ar_rollforward.run(
+            period, qbo_client=qbo, aspire_client=aspire,
+            tolerance=args.tolerance, as_of=args.as_of,
+        ))
+
+    series = Series(periods=results, as_of=args.as_of, tolerance=args.tolerance)
+
+    if args.json:
+        print(json.dumps(series.as_dict() if len(results) > 1
+                         else results[0].as_dict(), indent=2))
+    elif len(results) == 1:
+        print(ar_rollforward.format_report(results[0]))
+    else:
+        print(f"\nA/R roll-forward — {month_label(periods[0])} to "
+              f"{month_label(periods[-1])}   as of {args.as_of or 'current state'}\n")
+        print(f"  {'period':<10}{'beginning':>14}{'invoiced':>14}{'payments':>14}"
+              f"{'close':>14}{'variance':>13}  status")
+        for roll in results:
+            _, label = status_of(roll)
+            var = f"{roll.variance:,.2f}" if roll.evaluable else "—"
+            print(f"  {month_label(roll.period):<10}{roll.qbo_open:>14,.2f}"
+                  f"{roll.aspire.invoiced:>14,.2f}{roll.aspire.payments:>14,.2f}"
+                  f"{roll.qbo_close:>14,.2f}{var:>13}  {label}")
+        print(f"\n  {'TOTAL':<10}{'':>14}{series.invoiced:>14,.2f}"
+              f"{series.payments:>14,.2f}{'':>14}"
+              f"{series.cumulative_variance:>13,.2f}  cumulative")
+        print(f"\n  {len(series.failing)} of {len(series.evaluable)} evaluable "
+              f"periods do not tie")
+        if series.worst and not series.worst.passes:
+            print(f"  largest: {month_label(series.worst.period)} "
+                  f"{series.worst.variance:,.2f}")
+
+    if args.xlsx:
+        print(f"\n  workbook written: {write_xlsx(series, args.xlsx)}")
+    if args.html:
+        print(f"  report written:   {write_html(series, args.html)}")
+
+    if series.not_closed:
         return 3
-    return 0 if roll.passes else 2
+    return 0 if not series.failing else 2
 
 
 def _cmd_ar_aging(args) -> int:
-    from .aspire.client import AspireClient
-    from .extracts import ar_aging
-    from .qbo.client import QBOClient
+    from .connectors.aspire.client import AspireClient
+    from .analytics import ar_aging
+    from .connectors.qbo.client import QBOClient
 
     aging = ar_aging.run(
         qbo_client=QBOClient(),
@@ -147,8 +183,8 @@ def _cmd_ar_aging(args) -> int:
         print(f"\n  listing written: {path}  ({len(aging.invoices):,} rows)")
 
     if args.html:
-        from .extracts.ar_risk import score_customers, summarize
-        from .extracts.ar_risk_html import write_html
+        from .analytics.ar_risk import score_customers, summarize
+        from .analytics.ar_risk_html import write_html
 
         path = write_html(aging, args.html)
         stats = summarize(score_customers(aging))
@@ -164,7 +200,7 @@ def _cmd_ar_aging(args) -> int:
 
 
 def _cmd_cash_flow(args) -> int:
-    from .extracts import cash_flow as cf
+    from .analytics import cash_flow as cf
 
     flow = cf.load(args.params)
 
@@ -181,9 +217,9 @@ def _cmd_cash_flow(args) -> int:
         print(cf.format_report(flow))
 
     if args.compare_actuals:
-        from .aspire.client import AspireClient
-        from .qbo.client import QBOClient
-        from .qbo.reports import iter_data_rows
+        from .connectors.aspire.client import AspireClient
+        from .connectors.qbo.client import QBOClient
+        from .connectors.qbo.reports import iter_data_rows
 
         qbo = QBOClient()
         balances = {r.account_name: r.amount
@@ -217,6 +253,159 @@ def _cmd_cash_flow(args) -> int:
     return 0
 
 
+def _load_snapshot(path: str, tab: str | None):
+    from .analytics import cash_flow as cf
+
+    if path.lower().endswith((".xlsx", ".xlsm")):
+        return cf.load_xlsx(path, tab)
+    return cf.load(path)
+
+
+def _cmd_cash_recon(args) -> int:
+    import datetime as dt
+
+    from .connectors.aspire.client import AspireClient
+    from .analytics import cash_recon
+    from .connectors.qbo.client import QBOClient
+
+    qbo, aspire = QBOClient(), AspireClient()
+    flow = _load_snapshot(args.params, args.tab) if args.params else None
+    # The week just ended is planned on an earlier tab than the one being rolled
+    # forward, so the forecast comparison can read a different tab.
+    forecast_flow = (_load_snapshot(args.params, args.forecast_tab)
+                     if args.params and args.forecast_tab else flow)
+
+    week_start = args.week_start or cash_recon.last_completed_week(dt.date.today())
+    recon = cash_recon.run(
+        week_start,
+        qbo_client=qbo,
+        aspire_client=aspire,
+        tolerance=args.tolerance,
+        match_days=args.match_days,
+        cash_flow=forecast_flow,
+    )
+    if args.json:
+        print(json.dumps(recon.as_dict(), indent=2))
+    else:
+        print(cash_recon.format_report(recon))
+        if forecast_flow and recon.forecast is None:
+            print(f"\n  (snapshot {forecast_flow.tab_name} has no week starting "
+                  f"{recon.start_date}; pass --forecast-tab for the tab that planned it)")
+
+    if args.xlsx is not None:
+        from pathlib import Path
+
+        from .connectors.config import REPO_ROOT
+        from .analytics import cash_recon_report
+
+        out = sys.stderr if args.json else sys.stdout
+        positions: dict = {}
+        if args.as_of:
+            positions["as_of"] = args.as_of
+            positions["balances"] = cash_recon.balances_by_name(qbo.balance_sheet(args.as_of))
+        try:
+            open_inv = aspire.open_invoices()
+            aspire_ar = round(sum(float(i.get("AmountRemaining") or 0) for i in open_inv), 2)
+            since = (dt.date.today() - dt.timedelta(days=365)).isoformat()
+            positions["undeposited"], stale = cash_recon.split_undeposited(
+                aspire.undeposited_payments(since), args.as_of or recon.end_date)
+            if stale:
+                print(f"\n  {len(stale)} Aspire check/cash payment(s) over 30 days old and never "
+                      "deposited — not counted as on hand:", file=out)
+                for payment in stale:
+                    print(f"    {str(payment.get('PaymentDate'))[:10]}  "
+                          f"{payment.get('PaymentType'):<6}{float(payment.get('PaymentAmount') or 0):>12,.2f}"
+                          f"  #{payment.get('PaymentID')}", file=out)
+        except Exception as exc:  # noqa: BLE001 - A/R is carried if Aspire is down
+            print(f"\n  (aspire unavailable, A/R and undeposited carried: {exc})",
+                  file=sys.stderr)
+            aspire_ar = None
+
+        path = Path(args.xlsx) if args.xlsx else (
+            REPO_ROOT / "analytics" / "out" / cash_recon_report.default_filename(recon, args.as_of))
+        written = cash_recon_report.write_xlsx(
+            recon, path, flow=flow, aspire_ar=aspire_ar, recon_flow=forecast_flow, **positions)
+        print(f"\n  workbook written: {written}", file=out)
+
+        if flow:
+            rolled, _ = cash_recon_report.roll_forward(recon, flow, aspire_ar, **positions)
+            print(f"\n  Generated {rolled.tab_name} vs {flow.tab_name} (as prepared)", file=out)
+            print(f"  {'line':<44}{'generated':>14}{'prepared':>12}{'delta':>13}", file=out)
+            for row in cash_recon_report.compare_to_snapshot(rolled, flow):
+                ours = "" if row["generated"] is None else f"{row['generated']:,.2f}"
+                theirs = "" if row["manual"] is None else f"{row['manual']:,.2f}"
+                delta = "" if row["delta"] is None else f"{row['delta']:,.2f}"
+                print(f"  {row['label'][:43]:<44}{ours:>14}{theirs:>12}{delta:>13}", file=out)
+
+    # A real break (2) outranks "cannot tell yet" (3): deposits not yet sent to
+    # accounting do not make a missing one or a bank-roll gap any less real.
+    if not recon.passes:
+        return 2
+    return 3 if recon.has_pending else 0
+
+
+def _cmd_cash_flow_import(args) -> int:
+    from .analytics import cash_flow as cf
+
+    flow = cf.load_xlsx(args.xlsx, args.tab)
+    problems = flow.verify()
+    written = cf.dump(flow, args.out or f"analytics/cashflow/{flow.as_of}.yml")
+    print(f"  {flow.tab_name}: {len(flow.weeks)} weeks, "
+          f"{sum(len(w.bills) for w in flow.weeks)} bills -> {written}")
+    for problem in problems:
+        print(f"    {problem}", file=sys.stderr)
+    return 2 if problems else 0
+
+
+def _cmd_ap_aging(args) -> int:
+    from .analytics import ap_aging
+    from .analytics.ap_aging_report import write_html, write_xlsx
+    from .connectors.qbo.client import QBOClient
+
+    aging = ap_aging.run(qbo_client=QBOClient(), tolerance=args.tolerance)
+
+    if args.json:
+        print(json.dumps(aging.as_dict(), indent=2))
+    else:
+        from .analytics.ap_aging_report import BUCKET_LABELS, SEVERITY_LABELS
+
+        print(f"A/P aging — as of {aging.reference_date}")
+        print(f"  {len(aging.bills)} open bills across {len(aging.vendors)} vendors\n")
+        print(f"  {'bucket':<14}{'bills':>8}{'balance':>16}{'share':>9}")
+        total = aging.total or 1.0
+        for bucket, (count, amount) in aging.buckets.items():
+            print(f"  {BUCKET_LABELS[bucket]:<14}{count:>8}{amount:>16,.2f}"
+                  f"{amount / total:>8.1%}")
+        print(f"  {'TOTAL':<14}{len(aging.bills):>8}{aging.total:>16,.2f}")
+        print(f"\n  overdue               {aging.overdue:>16,.2f}"
+              f"{aging.overdue / total:>8.1%}")
+        print(f"  over 90 days          {aging.over_90:>16,.2f}"
+              f"{aging.over_90 / total:>8.1%}")
+        print(f"  due within 7 days     {aging.due_soon:>16,.2f}")
+        if aging.gl_ap_account is not None:
+            verdict = "TIED" if aging.tied else "VARIANCE"
+            print(f"\n  GL reconciliation [{verdict}]")
+            print(f"    open bills          {aging.total:>16,.2f}")
+            print(f"    QBO Accounts Payable{aging.gl_ap_account:>16,.2f}")
+            print(f"    variance            {aging.variance:>16,.2f}")
+        for name, amount in aging.gl_excluded.items():
+            print(f"    {name[:26]:<26}{amount:>10,.2f}  excluded, holds no bills")
+        count, amount = aging.actionable
+        print(f"\n  {count} vendors rated critical or high, {amount:,.2f} needing a decision")
+        for vendor in [v for v in aging.vendors
+                       if v.severity in ("critical", "high")][:12]:
+            print(f"    {SEVERITY_LABELS[vendor.severity]:<9}"
+                  f"{vendor.vendor[:38]:<40}{vendor.total:>12,.2f}"
+                  f"{vendor.weighted_days:>6.0f}d{vendor.bill_count:>4}b")
+
+    if args.xlsx:
+        print(f"\n  workbook written: {write_xlsx(aging, args.xlsx)}")
+    if args.html:
+        print(f"  report written:   {write_html(aging, args.html)}")
+
+    return 0 if aging.tied in (True, None) else 2
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="dkc-finance-mart")
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -247,6 +436,13 @@ def main(argv: list[str] | None = None) -> int:
         "ar-rollforward", help="A/R roll-forward: Aspire flows vs QBO A/R balance"
     )
     ar.add_argument("period", help="accounting period as YYYY-MM")
+    ar.add_argument(
+        "--through",
+        default=None,
+        help="run a series of periods, e.g. --through 2026-06. Omit for one period.",
+    )
+    ar.add_argument("--xlsx", default=None, help="write the roll-forward workbook")
+    ar.add_argument("--html", default=None, help="write the roll-forward report")
     ar.add_argument("--tolerance", type=float, default=1.00)
     ar.add_argument(
         "--as-of",
@@ -294,7 +490,7 @@ def main(argv: list[str] | None = None) -> int:
     cfp.add_argument(
         "--params",
         required=True,
-        help="snapshot YAML, e.g. config/cashflow/2026-08-11.yml",
+        help="snapshot YAML, e.g. analytics/cashflow/2026-08-11.yml",
     )
     cfp.add_argument("--xlsx", default=None, help="write the workbook to this path")
     cfp.add_argument(
@@ -304,6 +500,75 @@ def main(argv: list[str] | None = None) -> int:
         help="show the QBO/Aspire position beside the manual figures",
     )
     cfp.add_argument("--json", action="store_true")
+
+    cr = sub.add_parser(
+        "cash-recon",
+        help="weekly cash reconciliation: Aspire deposits vs QBO bank activity",
+    )
+    cr.add_argument(
+        "--week-start",
+        dest="week_start",
+        default=None,
+        help="Monday of the week to reconcile (YYYY-MM-DD). Omit for the last "
+             "completed Monday-to-Sunday week.",
+    )
+    cr.add_argument(
+        "--params",
+        default=None,
+        help="forecast snapshot: a YAML such as analytics/cashflow/2026-08-11.yml, or "
+             "a CashFlow_Weekly_*.xlsx workbook straight from Dropbox",
+    )
+    cr.add_argument("--tab", default=None,
+                    help="workbook tab to roll forward (default: the first, newest)")
+    cr.add_argument(
+        "--forecast-tab",
+        dest="forecast_tab",
+        default=None,
+        help="workbook tab whose plan covers the reconciled week, for forecast vs "
+             "actual (default: --tab)",
+    )
+    cr.add_argument(
+        "--as-of",
+        dest="as_of",
+        default=None,
+        help="date the workbook positions are taken at (YYYY-MM-DD), e.g. to line "
+             "up with a tab prepared mid-week. Default: the week end.",
+    )
+    cr.add_argument(
+        "--xlsx",
+        nargs="?",
+        const="",
+        default=None,
+        help="write the workbook in the CashFlow_Weekly layout: the rolled-forward "
+             "snapshot plus a Recon tab. Without a path, writes "
+             "analytics/out/CashFlow_Weekly_<M.D.YY>.xlsx",
+    )
+    cr.add_argument("--tolerance", type=float, default=1.00)
+    cr.add_argument(
+        "--match-days",
+        dest="match_days",
+        type=int,
+        default=3,
+        help="how many days apart the two systems may date the same deposit "
+             "(default 3)",
+    )
+    cr.add_argument("--json", action="store_true")
+
+    cfi = sub.add_parser(
+        "cash-flow-import", help="read a CashFlow_Weekly workbook tab into a snapshot YAML"
+    )
+    cfi.add_argument("xlsx", help="CashFlow_Weekly_*.xlsx")
+    cfi.add_argument("--tab", default=None, help="tab to read (default: the first)")
+    cfi.add_argument("--out", default=None,
+                     help="YAML to write (default: analytics/cashflow/<as-of>.yml)")
+
+    apa = sub.add_parser(
+        "ap-aging", help="vendor-level A/P aging with payment priority"
+    )
+    apa.add_argument("--xlsx", default=None, help="write the aging workbook")
+    apa.add_argument("--html", default=None, help="write the priority report")
+    apa.add_argument("--tolerance", type=float, default=1.00)
+    apa.add_argument("--json", action="store_true")
 
     ap = sub.add_parser(
         "ap-receipts", help="Aspire receipts vs QBO bills, transaction level"
@@ -332,6 +597,9 @@ def main(argv: list[str] | None = None) -> int:
         "ar-rollforward": _cmd_ar_rollforward,
         "ar-aging": _cmd_ar_aging,
         "cash-flow": _cmd_cash_flow,
+        "cash-recon": _cmd_cash_recon,
+        "cash-flow-import": _cmd_cash_flow_import,
+        "ap-aging": _cmd_ap_aging,
     }
     try:
         return handlers[args.command](args)

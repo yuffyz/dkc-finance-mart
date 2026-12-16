@@ -1,0 +1,315 @@
+# Data pipeline: QBO → AWS Iceberg
+
+How to stand up and operate the QuickBooks Online ingestion pipeline in DKC's AWS
+account. The design and its reasoning are in
+[`docs/design/qbo-ingestion-glue-iceberg.html`](docs/design/qbo-ingestion-glue-iceberg.html).
+Shared setup (Python environment, QBO credentials, authorization) is in the
+[main README](../README.md#setup).
+
+| Path | What |
+|---|---|
+| `pipeline/config/qbo_entities.yml` | entity registry: mode, lines, partition, CDC, dropped fields, inactive rows |
+| `pipeline/glue/jobs/` | Glue entrypoints `qbo_extract.py`, `qbo_merge.py`, `qbo_quality.py` |
+| `pipeline/infra/terraform/` | `bootstrap/`, `shared/`, `modules/qbo_pipeline/`, `envs/dev`, `envs/prod` |
+| `pipeline/docs/design/` | design doc + the 2026-12-01 entity probe |
+| `src/dkc_finance_mart/pipeline/` | the Python the jobs run: registry, run modes, extract, flatten, SQL |
+| `src/dkc_finance_mart/connectors/qbo/lease.py` | the shared-token lease (also used by the laptop CLI) |
+| `tests/pipeline/` | tests, no network |
+
+| | |
+|---|---|
+| AWS account | `429870640818` (CLI profile `dkc`, sign in with `aws login --profile dkc`) |
+| Region | **`us-east-2`**. The account blocks `us-east-1`. |
+| QBO realm | `123146065192254` (production; dev uses the same token) |
+| GitHub repo | `yuffyz/dkc-finance-mart` |
+
+## What gets deployed
+
+```
+EventBridge Scheduler ──► Step Functions qbo-ingest-<env>
+  daily 05:00 ET            1. qbo-extract-<env>   QBO API → s3://dkc-lake-<env>-…/bronze/qbo/…  (holds the API lease)
+  Sun 06:00 ET (+sweep)     2. qbo-merge-<env>     one Glue run per changed entity → Iceberg silver
+                            3. qbo-quality-<env>   count tie + JE balance (weekly: Iceberg maintenance)
+                            4. commit              DynamoDB qbo-ingest-state-<env>: watermark, status
+                            ✗  any failure         SNS qbo-ingest-alerts-<env>, nothing committed
+```
+
+Four Terraform stacks under `pipeline/infra/terraform/`:
+
+| Stack | Applied by | State key | Owns |
+|---|---|---|---|
+| `bootstrap/` | an admin, once | `qbo/bootstrap.tfstate` | state bucket `dkc-tfstate-429870640818`, GitHub OIDC provider, roles `gha-qbo-plan`, `gha-qbo-deploy-dev`, `gha-qbo-deploy-prod` |
+| `shared/` | an admin, rarely | `qbo/shared.tfstate` | secrets `qbo/dkc/refresh_token` + `qbo/dkc/client`, lease table `qbo-api-lease`, bucket `dkc-artifacts-429870640818` |
+| `envs/dev` | GitHub Actions | `qbo/dev.tfstate` | `modules/qbo_pipeline` with `dev_` databases, **schedule off** |
+| `envs/prod` | GitHub Actions, after approval | `qbo/prod.tfstate` | `modules/qbo_pipeline`, schedule on |
+
+Every stack pins `allowed_account_ids = ["429870640818"]`. If a command runs
+under the wrong profile (your `default` profile is a *different* account),
+Terraform refuses instead of creating resources there.
+
+## How a run decides what to load
+
+Schedules always send `{"mode": "auto"}`. For each entity the extract job reads
+its row in `qbo-ingest-state-<env>`:
+
+| State | The run does |
+|---|---|
+| no row, or `status = pending` | **backfill**: all history, `ORDERBY Id`, replaces the silver table |
+| `status = incremental` | **incremental**: `LastUpdatedTime >= watermark`, MERGE, plus CDC deletes |
+| input `{"mode": "full", "entities": [...]}` | backfill again for just those entities |
+| registry `mode: full` (TaxCode, Preferences, …) | full reload every run |
+
+The commit step writes `status = incremental` and the new watermark **only
+after quality passes**. A failed first batch leaves the entity pending, and the
+next run backfills it again. You never switch anything by hand after the first
+load.
+
+---
+
+## Prerequisites
+
+- Terraform ≥ 1.10 (CI uses 1.15.8), AWS CLI ≥ 2.32, `gh`, `jq`, Python 3.11+.
+- Admin access to DKC's AWS account: `aws login --profile dkc`, then
+  `export AWS_PROFILE=dkc`. Check with `aws sts get-caller-identity`; the
+  account must be `429870640818`.
+- Admin rights on the GitHub repo (variables and environments).
+- Your laptop's working QBO setup (Keychain client keys + a refresh token in
+  `~/.dkc`). `python -m dkc_finance_mart.cli doctor` should pass before you start.
+
+All commands run from the repo root unless they `cd`.
+
+## Step 1: bootstrap (once)
+
+```bash
+export AWS_PROFILE=dkc
+cd pipeline/infra/terraform/bootstrap
+terraform init
+terraform plan            # expect: 16 to add
+terraform apply
+```
+
+Then move this stack's state into the bucket it just created:
+
+```bash
+# uncomment the backend block in backend.tf, then:
+terraform init -migrate-state      # answer "yes"
+rm -f terraform.tfstate terraform.tfstate.backup
+cd ../../../..
+```
+
+## Step 2: shared stack
+
+```bash
+cd pipeline/infra/terraform/shared
+terraform init
+terraform apply           # 2 secrets (no values), lease table, artifacts bucket
+cd ../../../..
+```
+
+## Step 3: secrets and the token cutover
+
+The Intuit app keys. This reads the Keychain-backed variables from your shell,
+so nothing is typed or echoed:
+
+```bash
+jq -n --arg id "$QBO_CLIENT_ID" --arg secret "$QBO_CLIENT_SECRET" \
+  '{client_id: $id, client_secret: $secret}' > /tmp/qbo-client.json
+chmod 600 /tmp/qbo-client.json
+aws secretsmanager put-secret-value --secret-id qbo/dkc/client \
+  --secret-string file:///tmp/qbo-client.json
+rm /tmp/qbo-client.json
+```
+
+**The refresh token.** Do these three steps together, without running the CLI
+in between. From the moment the token is in AWS, the laptop's copy goes stale
+the first time either side refreshes.
+
+```bash
+# 1. move the token into Secrets Manager
+aws secretsmanager put-secret-value --secret-id qbo/dkc/refresh_token \
+  --secret-string "file://$HOME/.dkc/qbo__dkc__refresh_token"
+
+# 2. point the laptop CLI at it, permanently: add to ~/.zshrc, then `exec zsh`
+export AWS_PROFILE=dkc
+export AWS_REGION=us-east-2
+export SECRET_BACKEND=aws
+export QBO_API_LEASE_TABLE=qbo-api-lease
+
+# 3. prove it works (refreshes through Secrets Manager under the lease)
+PYTHONPATH=src python -m dkc_finance_mart.cli doctor
+```
+
+Once `doctor` passes, delete the old copy so nothing can use it:
+
+```bash
+rm ~/.dkc/qbo__dkc__refresh_token
+```
+
+From now on the laptop CLI needs a live AWS sign-in. If `doctor` fails with an
+AWS credentials error, run `aws login --profile dkc`; the QBO token itself is
+fine.
+
+## Step 4: GitHub configuration
+
+```bash
+gh variable set AWS_ACCOUNT_ID --body 429870640818
+gh variable set ALERT_EMAILS --body '["you@dkc.us"]'     # failure alert recipients (JSON list)
+
+# environments: dev deploys from main only; prod also needs an approver
+gh api -X PUT repos/yuffyz/dkc-finance-mart/environments/dev \
+  --input - <<'EOF'
+{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+EOF
+gh api -X POST repos/yuffyz/dkc-finance-mart/environments/dev/deployment-branch-policies -f name=main
+
+gh api -X PUT repos/yuffyz/dkc-finance-mart/environments/prod \
+  --input - <<EOF
+{"reviewers": [{"type": "User", "id": $(gh api user --jq .id)}],
+ "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+EOF
+gh api -X POST repos/yuffyz/dkc-finance-mart/environments/prod/deployment-branch-policies -f name=main
+```
+
+The deploy roles trust only `repo:yuffyz/dkc-finance-mart:environment:<env>`,
+so the branch policy above is what limits deploys to `main`.
+
+Each SNS email subscriber gets a confirmation email after the first deploy and
+must click the link, or alerts are silently dropped.
+
+## Step 5: first deploy
+
+Open a PR with this code. `ci.yml` runs lint, tests on Python 3.11, a wheel
+build, `terraform validate` on every stack, and a `terraform plan` for dev
+(shown in the job summary). Merge to `main` and `deploy.yml` will:
+
+1. build the wheel and upload it, with the Glue scripts and config, to
+   `s3://dkc-artifacts-429870640818/qbo/<sha>/`
+2. `terraform apply` **dev**
+3. run a smoke execution in dev: `{"mode":"auto","entities":["Account","Class"]}`.
+   On a fresh environment that's a backfill; later runs are incremental.
+4. wait for approval on the `prod` environment
+5. `terraform apply` **prod**
+
+## Step 6: first production backfill
+
+Start it by hand instead of waiting for 05:00:
+
+```bash
+SFN=$(terraform -chdir=pipeline/infra/terraform/envs/prod output -raw state_machine_arn)
+aws stepfunctions start-execution --state-machine-arn "$SFN" \
+  --name "backfill-$(date +%Y%m%d-%H%M)" --input '{"mode":"auto"}'
+```
+
+It loads all 29 enabled entities (~290k records). Expect 15–20 minutes of
+extract; a live test on 2026-12-16 took 639s for Account, JournalEntry and
+Attachable alone, most of it Attachable's 108k rows. Then one merge per
+entity runs, four at a time. Watch it in the Step Functions
+console. When it succeeds:
+
+```bash
+# every entity should now read status=incremental
+aws dynamodb scan --table-name qbo-ingest-state-prod \
+  --projection-expression "entity, #s, watermark, last_row_count" \
+  --expression-attribute-names '{"#s":"status"}' --output table
+
+# the quality report for the run
+aws s3 cp "s3://dkc-lake-prod-429870640818/bronze/qbo/_quality/<execution-name>.json" - | jq .
+```
+
+Query the result in Athena: workgroup `dkc-finance-prod`, database `qbo_silver`.
+
+```sql
+SELECT count(*) FROM qbo_silver.bill WHERE NOT is_deleted;
+SELECT * FROM qbo_silver.journal_entry_line WHERE txn_date >= DATE '2026-11-01' LIMIT 50;
+```
+
+The next scheduled run at 05:00 ET is incremental for every entity.
+
+---
+
+## Operating it
+
+### Manual runs
+
+| Purpose | Input |
+|---|---|
+| Normal (what the schedule sends) | `{"mode":"auto"}` |
+| Reload one or more entities from scratch | `{"mode":"full","entities":["Bill","BillPayment"]}` |
+| Find deletes CDC can't see | `{"mode":"auto","id_sweep":true}` |
+| Dev smoke | `{"mode":"auto","entities":["Account","Class"]}` |
+
+```bash
+aws stepfunctions start-execution --state-machine-arn "$SFN" --input '<json>'
+```
+
+Dev has no schedule. Start dev runs by hand, and keep them small: dev uses the
+production token and waits for prod on the lease.
+
+### Adding an entity
+
+Set `enabled: true` (or add a new entry) in `pipeline/config/qbo_entities.yml`, make
+sure `src/dkc_finance_mart/pipeline/flatten.py` has a `HEADERS` entry for it
+(the registry test fails otherwise), and deploy. The next run backfills that
+entity alone while the others stay incremental.
+
+### Changing a table's columns
+
+Add the column to its spec in `flatten.py`. The merge job runs
+`ALTER TABLE … ADD COLUMNS` on its next run. Existing rows get the value only
+after a reload: `{"mode":"full","entities":["<Entity>"]}`. Every row also keeps
+the source record in `_raw`, so you can backfill a new column with SQL instead.
+
+### Rollback
+
+Every build lives at `qbo/<sha>/` for 180 days. Re-run the `deploy` workflow
+(Actions → deploy → Run workflow) on the older commit, or apply locally:
+
+```bash
+terraform -chdir=pipeline/infra/terraform/envs/prod apply -var artifact_sha=<older-sha>
+```
+
+### When QBO authorization dies
+
+Symptom: alert with `ReauthorizationRequired`, or Intuit returns
+`invalid_grant`. The refresh token lapsed (100 days unused) or was superseded.
+A human with a browser re-authorizes, and the new token goes straight to
+Secrets Manager because the laptop runs with `SECRET_BACKEND=aws`:
+
+```bash
+PYTHONPATH=src python -m dkc_finance_mart.cli authorize --manual \
+  --redirect-uri https://quantumdev.us/qbo/callback
+PYTHONPATH=src python -m dkc_finance_mart.cli doctor
+```
+
+Then re-run the failed execution with `{"mode":"auto"}`. Nothing was committed
+by the failed run, so it resumes from the last good watermarks.
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| Extract runs long, logs `QBO API lease held by …; waiting` | Another holder (prod run, dev run, or the laptop CLI) has the token. It waits up to 30 min, then fails with `LeaseBusy`. If a holder died, its lease expires after 30 min. |
+| Quality: `silver has N live rows, QBO COUNT(*) was M` | Rows changed in QBO between extract and count (rare at 05:00), or deletes on an entity without CDC that the weekly sweep hasn't caught yet. Re-run; if it persists, `{"mode":"full","entities":["X"]}`. |
+| Quality: `unbalanced entries` | A journal entry's lines don't balance in silver, which points to a flatten bug, since QBO enforces balance. Check `_raw` for the listed `txn_id`. |
+| `AccessDenied` on Glue/DynamoDB/Step Functions | Wrong region. Use `us-east-2`; `us-east-1` is blocked in this account. |
+| `Error: AWS account ID not allowed` | You're on the `default` profile (another account). `export AWS_PROFILE=dkc`. |
+| Glue fails installing the wheel | The wheel name in `--additional-python-modules` must match the file in `qbo/<sha>/dist/`. CI passes it as `wheel_name`; for local applies keep the default or pass it. |
+| No alert emails | The SNS subscription was never confirmed. Check the topic's subscriptions in the console. |
+| Extract logs `retrying with page size …` | A backfill page kept timing out (big Aspire summary journal entries); it retries from the same Id with a smaller page. No action needed unless it fails at 50 rows. |
+| `ExpiredToken` from the laptop CLI | AWS sign-in expired. `aws login --profile dkc`. |
+
+## Not built yet
+
+These are in the design but not in this deployment:
+
+- **Gold views and Excel access** (design phase 4): `qbo_gold` exists but is
+  empty. That phase also needs the FinanceAnalyst permission set, Lake
+  Formation grants and the ODBC guide.
+- **Report snapshots** (TrialBalance, BalanceSheet, aging) and the trial-balance
+  tie check, which depends on them. There's no month-end schedule until then.
+- **Glue table optimizers.** Their Terraform resource needs the tables to
+  exist at plan time, and the jobs create them. The weekly run does
+  compaction, snapshot expiry and orphan cleanup instead (`qbo_quality.py
+  --maintenance true`).
+- **Token-age alarm.** Instead, the "no successful run in 26 h" alarm
+  catches a dead token within a day.

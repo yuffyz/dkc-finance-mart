@@ -1,0 +1,59 @@
+# QBO entity registry for the Glue ingestion pipeline.
+#
+# mode         incremental  supports MetaData.LastUpdatedTime filtering; first run
+#                           backfills, later runs read changes since the watermark
+#              full         reloaded completely every run (tiny, or no filter support)
+# lines        true if the entity has a Line array worth its own <table>_line table
+# partition    Iceberg partition transform for the header table (omit = unpartitioned)
+# cdc_deletes  read deletes from /cdc (transactional entities)
+# drop_fields  removed from the payload in the extract job, never written anywhere
+# include_inactive  add `Active IN (true, false)`. QBO name lists return ACTIVE rows
+#              only by default (verified 2026-12-15: 98 of 753 accounts and 38 of 70
+#              classes are inactive), and a deactivation would never reach silver.
+# enabled      false = registered but skipped (0 rows at the 2026-12-01 probe)
+#
+# Row counts are from docs/design/qbo_entity_probe_2026-12-01.json.
+
+entities:
+  # -- transactions ---------------------------------------------------------
+  JournalEntry:      {table: journal_entry,       mode: incremental, lines: true,  partition: years(txn_date), cdc_deletes: true}   #  7,958
+  Bill:              {table: bill,                mode: incremental, lines: true,  partition: years(txn_date), cdc_deletes: true}   # 37,096
+  BillPayment:       {table: bill_payment,        mode: incremental, lines: true,  cdc_deletes: true}                               #  7,922
+  Purchase:          {table: purchase,            mode: incremental, lines: true,  partition: years(txn_date), cdc_deletes: true}   # 23,406
+  Invoice:           {table: invoice,             mode: incremental, lines: true,  partition: years(txn_date), cdc_deletes: true}   # 28,326
+  Payment:           {table: payment,             mode: incremental, lines: true,  partition: years(txn_date), cdc_deletes: true}   # 22,909
+  Deposit:           {table: deposit,             mode: incremental, lines: true,  cdc_deletes: true}                               #  4,126
+  CreditMemo:        {table: credit_memo,         mode: incremental, lines: true,  cdc_deletes: true}                               #    198
+  VendorCredit:      {table: vendor_credit,       mode: incremental, lines: true,  cdc_deletes: true}                               #    511
+  SalesReceipt:      {table: sales_receipt,       mode: incremental, lines: true,  cdc_deletes: true}                               #     14
+  RefundReceipt:     {table: refund_receipt,      mode: incremental, lines: true,  cdc_deletes: true}                               #      1
+  Transfer:          {table: transfer,            mode: incremental, lines: false, cdc_deletes: true}                               #    469
+  CreditCardPayment: {table: credit_card_payment, mode: incremental, lines: false, cdc_deletes: true}                               #    505
+
+  # -- dimensions -----------------------------------------------------------
+  Account:        {table: account,        mode: incremental, lines: false, cdc_deletes: true, include_inactive: true}    #    654
+  Customer:       {table: customer,       mode: incremental, lines: false, cdc_deletes: true, include_inactive: true}    # 16,849
+  Vendor:         {table: vendor,         mode: incremental, lines: false, cdc_deletes: true, include_inactive: true}    #  2,449
+  Employee:       {table: employee,       mode: incremental, lines: false, cdc_deletes: true, drop_fields: [SSN, PrimaryAddr], include_inactive: true}  # 362
+  Item:           {table: item,           mode: incremental, lines: false, cdc_deletes: true, include_inactive: true}    #     78
+  Class:          {table: class,          mode: incremental, lines: false, cdc_deletes: true, include_inactive: true}    #     32
+  Department:     {table: department,     mode: incremental, lines: false, cdc_deletes: true, include_inactive: true}    #      9
+  Term:           {table: term,           mode: incremental, lines: false, cdc_deletes: true, include_inactive: true}    #     10
+  PaymentMethod:  {table: payment_method, mode: incremental, lines: false, cdc_deletes: true, include_inactive: true}    #     16
+  TaxAgency:      {table: tax_agency,     mode: incremental, lines: false}                       #      2
+  TaxRate:        {table: tax_rate,       mode: incremental, lines: false, include_inactive: true}                       #      7
+  Attachable:     {table: attachable,     mode: incremental, lines: false, cdc_deletes: true, drop_fields: [TempDownloadUri]}  # 108,485
+
+  # -- small reference data, reloaded every run ------------------------------
+  TaxCode:              {table: tax_code,              mode: full, lines: false}   # no LastUpdatedTime filter (verified)
+  Budget:               {table: budget,                mode: full, lines: false}
+  RecurringTransaction: {table: recurring_transaction, mode: full, lines: false}   # wrapped: {"JournalEntry": {...}}
+  Preferences:          {table: preferences,           mode: full, lines: false}
+
+  # -- empty at the probe; enable when they get data ---------------------------
+  # ExchangeRate: COUNT(*) says 100 but the query returns ~1M daily rates (148
+  # currencies since 2005) and hits QBO's paging limit. DKC is single-currency USD.
+  ExchangeRate:   {table: exchange_rate,  mode: full,        lines: false, enabled: false}
+  Estimate:       {table: estimate,       mode: incremental, lines: true,  enabled: false}
+  PurchaseOrder:  {table: purchase_order, mode: incremental, lines: true,  enabled: false}
+  TimeActivity:   {table: time_activity,  mode: incremental, lines: false, enabled: false}

@@ -19,3 +19,12 @@ venv/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+
+# Packaging / Terraform
+dist/
+build/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log

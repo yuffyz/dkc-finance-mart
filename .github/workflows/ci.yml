@@ -1,0 +1,88 @@
+name: ci
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: 1.15.8
+  AWS_REGION: us-east-2
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11" # Glue 5.x runtime
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - name: Lint (ingestion code)
+        run: ruff check src/dkc_finance_mart/pipeline src/dkc_finance_mart/connectors/qbo/lease.py pipeline/glue tests/pipeline
+      - name: Tests
+        run: pytest -q
+      - name: Build wheel
+        run: python -m build --wheel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: dist/*.whl
+
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - name: fmt
+        run: terraform fmt -check -recursive pipeline/infra/terraform
+      - name: validate
+        run: |
+          for d in bootstrap shared envs/dev envs/prod; do
+            echo "::group::$d"
+            terraform -chdir=pipeline/infra/terraform/$d init -backend=false -input=false
+            terraform -chdir=pipeline/infra/terraform/$d validate
+            echo "::endgroup::"
+          done
+
+  plan-dev:
+    # Needs the repo variable AWS_ACCOUNT_ID and the gha-qbo-plan role (bootstrap).
+    # Fork PRs get no OIDC token, so this only runs for branches in this repo.
+    if: vars.AWS_ACCOUNT_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: [python, terraform]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/gha-qbo-plan
+          aws-region: ${{ env.AWS_REGION }}
+      - name: terraform plan (dev)
+        working-directory: pipeline/infra/terraform/envs/dev
+        run: |
+          terraform init -input=false
+          # -lock=false: the plan role is read-only and cannot write the lock file.
+          terraform plan -input=false -lock=false -no-color \
+            -var "artifact_sha=${{ github.sha }}" \
+            -var 'alert_emails=${{ vars.ALERT_EMAILS || '[]' }}' | tee plan.txt
+      - name: Plan summary
+        if: always()
+        working-directory: pipeline/infra/terraform/envs/dev
+        run: |
+          {
+            echo "### terraform plan (dev)"
+            echo '```'
+            grep -E '^(Plan:|No changes|  # )' plan.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

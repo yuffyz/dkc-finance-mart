@@ -1,0 +1,796 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QBO Iceberg Ingestion</title>
+<meta name="description" content="Design and plan for ingesting QuickBooks Online into AWS as Iceberg tables with Glue, Step Functions, Terraform and GitHub Actions.">
+<style>
+:root {
+  --bg: #fbfaf8;
+  --surface: #ffffff;
+  --surface-2: #f3f1ed;
+  --text: #1d1c1a;
+  --muted: #615e58;
+  --border: #e2ded6;
+  --accent: #1f5f8b;
+  --accent-soft: #e4eef5;
+  --warn: #8a4b0f;
+  --warn-soft: #fbefe1;
+  --ok: #2c6b3f;
+  --ok-soft: #e5f2e8;
+  --code-bg: #f1eee8;
+  --diagram-box: #ffffff;
+  --diagram-group: #f3f1ed;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161514;
+    --surface: #1e1d1b;
+    --surface-2: #262522;
+    --text: #ebe8e2;
+    --muted: #a39f97;
+    --border: #3a3834;
+    --accent: #7db5dc;
+    --accent-soft: #1c2c38;
+    --warn: #f0b47a;
+    --warn-soft: #382817;
+    --ok: #8fcf9f;
+    --ok-soft: #1b3022;
+    --code-bg: #2a2926;
+    --diagram-box: #22211f;
+    --diagram-group: #1b1a18;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #161514;
+  --surface: #1e1d1b;
+  --surface-2: #262522;
+  --text: #ebe8e2;
+  --muted: #a39f97;
+  --border: #3a3834;
+  --accent: #7db5dc;
+  --accent-soft: #1c2c38;
+  --warn: #f0b47a;
+  --warn-soft: #382817;
+  --ok: #8fcf9f;
+  --ok-soft: #1b3022;
+  --code-bg: #2a2926;
+  --diagram-box: #22211f;
+  --diagram-group: #1b1a18;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.86em; }
+code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 4px; overflow-wrap: anywhere; }
+pre { background: var(--code-bg); padding: 14px 16px; border-radius: 8px; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; padding: 0; font-size: 1em; overflow-wrap: normal; }
+a { color: var(--accent); }
+strong { font-weight: 650; }
+
+.layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 48px;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 40px 32px 80px;
+}
+nav.toc {
+  position: sticky; top: 24px; align-self: start;
+  font-size: 0.875rem;
+}
+nav.toc p { margin: 0 0 8px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.75rem; }
+nav.toc ol { list-style: none; margin: 0; padding: 0; }
+nav.toc li a { display: block; padding: 4px 0 4px 10px; color: var(--muted); text-decoration: none; border-left: 2px solid var(--border); }
+nav.toc li a:hover { color: var(--text); border-left-color: var(--accent); }
+
+main { max-width: 860px; }
+header.doc h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 12px; letter-spacing: -0.01em; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
+.pill { font-size: 0.8rem; padding: 2px 10px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
+.pill.status { background: var(--warn-soft); color: var(--warn); border-color: transparent; font-weight: 600; }
+
+h2 { font-size: 1.4rem; margin: 56px 0 12px; padding-top: 8px; border-top: 1px solid var(--border); padding-top: 32px; }
+h2 .num { color: var(--muted); font-weight: 500; margin-right: 6px; }
+h3 { font-size: 1.08rem; margin: 32px 0 8px; }
+p, ul, ol { margin: 0 0 14px; }
+li { margin-bottom: 4px; }
+
+.callout { border-radius: 10px; padding: 16px 20px; margin: 16px 0 20px; border: 1px solid var(--border); background: var(--surface); }
+.callout h4 { margin: 0 0 8px; font-size: 0.95rem; }
+.callout ul { margin-bottom: 0; }
+.callout.decisions { background: var(--accent-soft); border-color: transparent; }
+.callout.risk { background: var(--warn-soft); border-color: transparent; }
+.callout.risk h4 { color: var(--warn); }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 20px 0; }
+.stat { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.stat .v { font-size: 1.5rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.stat .l { font-size: 0.82rem; color: var(--muted); }
+
+.table-wrap { overflow-x: auto; margin: 12px 0 20px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--surface-2); font-weight: 600; font-size: 0.82rem; color: var(--muted); white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+th.n { text-align: right; }
+tr.muted td { color: var(--muted); }
+tr.total td { font-weight: 650; background: var(--surface-2); }
+
+.decision { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; margin: 12px 0; }
+.decision h4 { margin: 0 0 6px; font-size: 1rem; }
+.decision p:last-child, .decision ol:last-child { margin-bottom: 0; }
+
+figure.diagram { margin: 16px 0 24px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; overflow-x: auto; }
+figure.diagram svg { display: block; width: 100%; min-width: 640px; height: auto; }
+figure.diagram figcaption { font-size: 0.85rem; color: var(--muted); margin-top: 8px; }
+.d-box { fill: var(--diagram-box); stroke: var(--border); stroke-width: 1.2; }
+.d-group { fill: var(--diagram-group); stroke: var(--border); stroke-width: 1.2; stroke-dasharray: 4 4; }
+.d-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.2; }
+.d-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.2; }
+.d-t { fill: var(--text); font-size: 13px; font-weight: 600; }
+.d-s { fill: var(--muted); font-size: 11px; }
+.d-g { fill: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: 0.06em; }
+.d-line { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+.d-dash { stroke: var(--warn); stroke-width: 1.4; fill: none; stroke-dasharray: 5 4; }
+.d-head { fill: var(--muted); }
+
+.phases { counter-reset: none; display: grid; gap: 12px; margin: 16px 0; }
+.phase { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; }
+.phase .badge { width: 40px; height: 40px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font-weight: 700; }
+.phase.core .badge { background: var(--accent); color: var(--surface); }
+.phase h4 { margin: 0 0 6px; font-size: 1rem; }
+.phase p { margin: 0 0 6px; font-size: 0.92rem; }
+.phase .done { color: var(--ok); font-size: 0.88rem; }
+.phase .done::before { content: "Done when: "; font-weight: 650; }
+
+ol.questions > li { margin-bottom: 10px; }
+footer { margin-top: 64px; font-size: 0.82rem; color: var(--muted); }
+
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; gap: 0; padding: 24px 16px 64px; }
+  nav.toc { position: static; margin-bottom: 24px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+  nav.toc ol { columns: 2; column-gap: 16px; }
+  header.doc h1 { font-size: 1.6rem; }
+  .phase { grid-template-columns: 1fr; gap: 8px; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+
+<nav class="toc" aria-label="Contents">
+  <p>Contents</p>
+  <ol>
+    <li><a href="#probe">1. What is in QBO</a></li>
+    <li><a href="#architecture">2. Architecture</a></li>
+    <li><a href="#incremental">3. Incremental strategy</a></li>
+    <li><a href="#tables">4. Table design</a></li>
+    <li><a href="#quality">5. Data quality</a></li>
+    <li><a href="#layout">6. Repo layout</a></li>
+    <li><a href="#terraform">7. Terraform</a></li>
+    <li><a href="#cicd">8. CI/CD</a></li>
+    <li><a href="#cost">9. Cost</a></li>
+    <li><a href="#plan">10. Plan</a></li>
+    <li><a href="#questions">11. Open questions</a></li>
+  </ol>
+</nav>
+
+<main>
+<header class="doc">
+  <h1>QBO → AWS Iceberg ingestion: design and plan</h1>
+  <div class="meta">
+    <span class="pill status">Proposal</span>
+    <span class="pill">2026-12-01</span>
+    <span class="pill">realm <code>123146065192254</code></span>
+    <span class="pill">dkc-finance-mart</span>
+  </div>
+</header>
+
+<p><strong>Goal:</strong> land every useful QuickBooks Online entity in AWS as Apache Iceberg tables in the Glue Data Catalog. The pipeline runs on a schedule from AWS Glue orchestrated by Step Functions, and GitHub Actions deploys it with Terraform. Once QBO is in a queryable store, the reconciliation extracts in this repo can read from it instead of calling the live API.</p>
+
+<div class="callout decisions">
+  <h4>Decisions (2026-12-01)</h4>
+  <ul>
+    <li><strong>One AWS account</strong> (429870640818) in <code>us-east-2</code>. The account blocks <code>us-east-1</code> (verified 2026-12-15). Dev and prod are separate Terraform states with environment-prefixed resources.</li>
+    <li><strong>Excel is the consumer</strong>, through Athena ODBC + Power Query.</li>
+    <li><strong>Dev uses the production QBO token.</strong> There is no sandbox, so dev and prod share one refresh-token secret and take turns on a lease (<a href="#architecture">§2</a>).</li>
+  </ul>
+</div>
+
+<!-- 1 -->
+<h2 id="probe"><span class="num">1.</span>What is in QBO: probe results</h2>
+<p>On 2026-12-01 a read-only probe ran <code>SELECT COUNT(*)</code> against every queryable entity and sampled one record of each for field names. The raw output (counts and field names only, no values) is saved in <a href="qbo_entity_probe_2026-12-01.json"><code>qbo_entity_probe_2026-12-01.json</code></a>.</p>
+
+<div class="stats">
+  <div class="stat"><div class="v">~290k</div><div class="l">records across all entities</div></div>
+  <div class="stat"><div class="v">~300</div><div class="l">API pages for a full load</div></div>
+  <div class="stat"><div class="v">31</div><div class="l">entities with data</div></div>
+  <div class="stat"><div class="v">1999</div><div class="l">earliest transaction date</div></div>
+</div>
+
+<div class="table-wrap"><table>
+  <thead><tr><th>Entity</th><th class="n">Rows</th><th>History</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td>Attachable</td><td class="n">108,485</td><td>2022 →</td><td>Metadata only. <code>TempDownloadUri</code> is a signed URL and is dropped</td></tr>
+    <tr><td>Bill</td><td class="n">37,096</td><td>1999 → 2026-11-30</td><td><code>AccountBasedExpenseLineDetail</code> lines</td></tr>
+    <tr><td>Invoice</td><td class="n">28,326</td><td>1999 → 2026-11-23</td><td>Mostly pre-Aspire. <strong>32 dated 2026</strong> (README says Jan–Jul had zero, so check these)</td></tr>
+    <tr><td>Purchase</td><td class="n">23,406</td><td>1999 → 2026-12-01</td><td>Checks, card charges, cash expenses</td></tr>
+    <tr><td>Payment</td><td class="n">22,909</td><td>2000 → 2026-11-30</td><td>Lines have <strong>no <code>Id</code></strong>, only <code>LinkedTxn</code></td></tr>
+    <tr><td>Customer</td><td class="n">16,849</td><td></td><td>Includes jobs (<code>Job</code>, <code>ParentRef</code>)</td></tr>
+    <tr><td>JournalEntry</td><td class="n">7,958</td><td>1999 → <strong>2027-03-31</strong></td><td>Future-dated entries exist (recurring/reversing)</td></tr>
+    <tr><td>BillPayment</td><td class="n">7,922</td><td></td><td><code>CheckPayment</code> / <code>CreditCardPayment</code> variants</td></tr>
+    <tr><td>Deposit</td><td class="n">4,126</td><td>2000 → 2026-12-01</td><td>Aspire <code>BankDepositID</code> sits in <code>DepositLineDetail.CheckNum</code></td></tr>
+    <tr><td>Vendor</td><td class="n">2,449</td><td></td><td></td></tr>
+    <tr><td>Account</td><td class="n">654</td><td></td><td>Chart of accounts</td></tr>
+    <tr><td>VendorCredit</td><td class="n">511</td><td></td><td></td></tr>
+    <tr><td>CreditCardPayment</td><td class="n">505</td><td></td><td></td></tr>
+    <tr><td>Transfer</td><td class="n">469</td><td></td><td></td></tr>
+    <tr><td>Employee</td><td class="n">362</td><td></td><td><strong>Contains <code>SSN</code> (masked), dropped at extract</strong></td></tr>
+    <tr><td>CreditMemo</td><td class="n">198</td><td></td><td></td></tr>
+    <tr><td>ExchangeRate</td><td class="n">100*</td><td>2005 →</td><td>*<code>COUNT(*)</code> under-reports: the query returns ~1M daily rates (148 currencies). Disabled, since DKC is single-currency</td></tr>
+    <tr><td>Item</td><td class="n">78</td><td></td><td></td></tr>
+    <tr><td>Class</td><td class="n">32</td><td></td><td></td></tr>
+    <tr><td>PaymentMethod, SalesReceipt, RecurringTransaction, Term, Department, TaxRate, TaxCode, TaxAgency, Budget, RefundReceipt, Preferences</td><td class="n">1–16 each</td><td></td><td>Small reference data</td></tr>
+    <tr class="muted"><td>Estimate, PurchaseOrder, TimeActivity, CustomerType, JournalCode, CompanyCurrency</td><td class="n">0</td><td></td><td>Registered but disabled</td></tr>
+  </tbody>
+</table></div>
+
+<p>A full load is about 300 API pages at 1,000 rows per page, far under the 500 requests/min per-realm limit. Data volume is small, so the design optimizes for correctness and simplicity, not throughput.</p>
+
+<p>Confirmed on the live API:</p>
+<ul>
+  <li><code>WHERE MetaData.LastUpdatedTime &gt;= '…'</code> works as an incremental filter (382 Bills changed since 2026-11-01).</li>
+  <li><code>/cdc</code> responds. It is the only way to see <strong>deletes</strong>, and it only looks back 30 days.</li>
+</ul>
+
+<h3>Report endpoints (not entities, snapshot only)</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>Report</th><th>Use</th><th>Cadence</th></tr></thead>
+  <tbody>
+    <tr><td>TrialBalance</td><td>Ties the silver GL rebuild to QBO</td><td>daily (as of yesterday) + month-end</td></tr>
+    <tr><td>BalanceSheet</td><td>Existing <code>cash-flow</code> / <code>over-under</code> inputs</td><td>daily + month-end</td></tr>
+    <tr><td>ProfitAndLoss</td><td>Month-end</td><td>month-end</td></tr>
+    <tr><td>AgedReceivableDetail / AgedPayableDetail</td><td>AR/AP aging extracts</td><td>weekly + month-end</td></tr>
+    <tr><td>GeneralLedger</td><td>Line-level audit trail, already parsed by <code>qbo/reports.py</code></td><td>month-end, per month</td></tr>
+    <tr><td>CustomerBalance</td><td>AR roll-forward (<code>Aspire System</code> row)</td><td>month-end</td></tr>
+  </tbody>
+</table></div>
+
+<!-- 2 -->
+<h2 id="architecture"><span class="num">2.</span>Architecture</h2>
+
+<figure class="diagram">
+<svg viewBox="0 0 960 420" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">Pipeline architecture</title>
+  <desc id="arch-desc">EventBridge Scheduler starts a Step Functions state machine. The extract job is the only caller of the QBO API and holds the shared token lease. It writes raw JSON to S3 bronze. A Map state runs merge jobs into Iceberg silver tables, then quality checks run and watermarks are committed. Gold views in Athena are read by Excel over ODBC. Failures go to SNS.</desc>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="d-head"/>
+    </marker>
+  </defs>
+
+  <!-- left column: sources -->
+  <rect x="20" y="40" width="160" height="56" rx="8" class="d-box"/>
+  <text x="100" y="64" text-anchor="middle" class="d-t">QBO API</text>
+  <text x="100" y="82" text-anchor="middle" class="d-s">500 req/min per realm</text>
+
+  <rect x="20" y="120" width="160" height="72" rx="8" class="d-warn"/>
+  <text x="100" y="144" text-anchor="middle" class="d-t">Shared token</text>
+  <text x="100" y="162" text-anchor="middle" class="d-s">Secrets Manager</text>
+  <text x="100" y="178" text-anchor="middle" class="d-s">+ qbo-api-lease (DDB)</text>
+
+  <rect x="20" y="236" width="160" height="72" rx="8" class="d-box"/>
+  <text x="100" y="260" text-anchor="middle" class="d-t">EventBridge</text>
+  <text x="100" y="278" text-anchor="middle" class="d-s">Scheduler, America/New_York</text>
+  <text x="100" y="294" text-anchor="middle" class="d-s">daily · weekly · month-end</text>
+
+  <!-- step functions group -->
+  <rect x="214" y="20" width="392" height="320" rx="12" class="d-group"/>
+  <text x="232" y="44" class="d-g">STEP FUNCTIONS · qbo-ingest-&lt;env&gt;</text>
+
+  <rect x="232" y="60" width="356" height="52" rx="8" class="d-accent"/>
+  <text x="248" y="82" class="d-t">1 · Extract</text>
+  <text x="248" y="100" class="d-s">Glue qbo_extract · driver-only, serial API calls</text>
+
+  <rect x="232" y="128" width="356" height="52" rx="8" class="d-box"/>
+  <text x="248" y="150" class="d-t">2 · Map → Merge (×4 parallel)</text>
+  <text x="248" y="168" class="d-s">Glue qbo_merge --entity X · MERGE into Iceberg</text>
+
+  <rect x="232" y="196" width="356" height="52" rx="8" class="d-box"/>
+  <text x="248" y="218" class="d-t">3 · Quality</text>
+  <text x="248" y="236" class="d-s">Glue qbo_quality · counts, JE balance, TB tie</text>
+
+  <rect x="232" y="264" width="356" height="52" rx="8" class="d-box"/>
+  <text x="248" y="286" class="d-t">4 · Commit watermarks</text>
+  <text x="248" y="304" class="d-s">watermark + status → incremental, only if quality passes</text>
+
+  <rect x="232" y="360" width="200" height="44" rx="8" class="d-warn"/>
+  <text x="332" y="380" text-anchor="middle" class="d-t">SNS alerts</text>
+  <text x="332" y="396" text-anchor="middle" class="d-s">Catch on any failure</text>
+
+  <!-- right: storage -->
+  <rect x="644" y="60" width="150" height="52" rx="8" class="d-box"/>
+  <text x="719" y="82" text-anchor="middle" class="d-t">Bronze</text>
+  <text x="719" y="100" text-anchor="middle" class="d-s">S3 JSONL + raw Iceberg</text>
+
+  <rect x="644" y="128" width="150" height="52" rx="8" class="d-box"/>
+  <text x="719" y="150" text-anchor="middle" class="d-t">Silver</text>
+  <text x="719" y="168" text-anchor="middle" class="d-s">typed Iceberg tables</text>
+
+  <rect x="644" y="196" width="150" height="52" rx="8" class="d-accent"/>
+  <text x="719" y="218" text-anchor="middle" class="d-t">Gold</text>
+  <text x="719" y="236" text-anchor="middle" class="d-s">Athena views</text>
+
+  <rect x="820" y="196" width="120" height="52" rx="8" class="d-box"/>
+  <text x="880" y="218" text-anchor="middle" class="d-t">Athena</text>
+  <text x="880" y="236" text-anchor="middle" class="d-s">dkc-finance-&lt;env&gt;</text>
+
+  <rect x="820" y="282" width="120" height="52" rx="8" class="d-accent"/>
+  <text x="880" y="304" text-anchor="middle" class="d-t">Excel</text>
+  <text x="880" y="322" text-anchor="middle" class="d-s">ODBC + Power Query</text>
+
+  <!-- arrows -->
+  <path d="M180 68 H206 V80 H230" class="d-line" marker-end="url(#ah)"/>
+  <path d="M180 150 H206 V96 H230" class="d-line" marker-end="url(#ah)"/>
+  <path d="M180 272 H212" class="d-line" marker-end="url(#ah)"/>
+  <path d="M410 112 V126" class="d-line" marker-end="url(#ah)"/>
+  <path d="M410 180 V194" class="d-line" marker-end="url(#ah)"/>
+  <path d="M410 248 V262" class="d-line" marker-end="url(#ah)"/>
+  <path d="M588 86 H642" class="d-line" marker-end="url(#ah)"/>
+  <path d="M719 112 V126" class="d-line" marker-end="url(#ah)"/>
+  <path d="M588 154 H642" class="d-line" marker-end="url(#ah)"/>
+  <path d="M719 180 V194" class="d-line" marker-end="url(#ah)"/>
+  <path d="M794 222 H818" class="d-line" marker-end="url(#ah)"/>
+  <path d="M880 248 V280" class="d-line" marker-end="url(#ah)"/>
+  <path d="M332 340 V358" class="d-dash" marker-end="url(#ah)"/>
+</svg>
+<figcaption>Only the extract step talks to Intuit, and only while it holds the shared lease. Silver and gold are rebuilt from bronze without calling the API again.</figcaption>
+</figure>
+
+<p>Bronze writes to <code>s3://dkc-lake-&lt;env&gt;/bronze/qbo/&lt;entity&gt;/dt=…/run=…/part-*.jsonl.gz</code>, with a run manifest at <code>bronze/qbo/_manifests/&lt;run_id&gt;.json</code>. The Map state iterates the entities in that manifest.</p>
+
+<h3>Key decisions</h3>
+
+<div class="decision">
+  <h4>One API caller per run, serial</h4>
+  <p>Only <code>qbo_extract</code> talks to Intuit. Intuit rotates the refresh token, and two jobs refreshing in parallel would race: one writes back a token the other has already superseded, and the pipeline dies needing a human with a browser (see <code>qbo/tokens.py</code>). Serial extraction is fast enough: about 15–20 minutes for the one-time full load (measured) and a minute or two for a daily incremental.</p>
+</div>
+
+<div class="decision">
+  <h4>Extract and merge are separate jobs</h4>
+  <p>Bronze holds the exact API payloads, so silver can be rebuilt or re-modeled without calling Intuit again. This follows the existing <code>QBOClient.report()</code> rule to land the raw response before reshaping it.</p>
+</div>
+
+<div class="decision">
+  <h4>Both jobs run on Glue 5.x Spark (Python 3.11), not Python Shell</h4>
+  <p>Glue Python Shell is limited to Python 3.9 and has no native Iceberg support. The extract job uses only the driver (2 × G.1X, <code>--enable-auto-scaling false</code>) and costs a few cents per run. Glue 5 ships Iceberg natively (<code>--datalake-formats iceberg</code>).</p>
+</div>
+
+<div class="decision">
+  <h4>The existing package is reused, not rewritten</h4>
+  <p><code>QBOClient</code>, <code>TokenManager</code> and <code>AwsSecretsManagerStore</code> already handle pagination, 429/5xx backoff, 401-refresh and rotation write-back. The repo is packaged as a wheel and the Glue entrypoints are thin wrappers around it.</p>
+</div>
+
+<div class="decision">
+  <h4>One shared refresh-token secret, one holder at a time</h4>
+  <p>Dev and prod both use the production token, so there is exactly <strong>one</strong> secret, <code>qbo/dkc/refresh_token</code>. It is shared and not prefixed by environment. Each Intuit refresh can rotate the token, so two copies of it, or two refreshes at once, would kill the connection. The rules:</p>
+  <ol>
+    <li><strong>No per-environment copies.</strong> Dev and prod Glue roles, and the laptop (<code>SECRET_BACKEND=aws</code> after cutover), all read and write the same secret. <code>~/.dkc</code> is retired. Intuit client ID and secret live in <code>qbo/dkc/client</code>. The Glue wrapper exports them as <code>QBO_CLIENT_ID</code> / <code>QBO_CLIENT_SECRET</code> before importing the package, so <code>config.py</code> stays unchanged.</li>
+    <li><strong>API lease.</strong> Before its first API call, <code>qbo_extract</code> must hold a lease in the shared DynamoDB table <code>qbo-api-lease</code>, created with a conditional <code>PutItem</code>. The lease has a 30-minute TTL and records the holder (env, run_id). It is renewed every 5 minutes and released in <code>finally</code>. If the lease is held, the job polls every 20 seconds for up to 30 minutes, then fails with <code>LeaseBusy</code> (the run alerts and commits nothing). The laptop CLI takes the same lease, through a small wrapper in <code>TokenManager</code>, so a manual <code>cash-recon</code> cannot collide with a scheduled run.</li>
+    <li><strong>Refresh happens under the lease.</strong> Inside the lease, <code>TokenManager</code> reloads the secret before each refresh, so it never refreshes with a token another holder already rotated.</li>
+    <li><strong>Dev is on demand by default.</strong> The dev schedule is off (<code>schedule_enabled = false</code>), and dev runs are short smoke runs. That keeps lease contention with the 05:00 prod run near zero.</li>
+  </ol>
+</div>
+
+<div class="callout risk">
+  <h4>Accepted risk</h4>
+  <p style="margin:0">The dev Glue role gets read/write on this one secret, the same as prod. A bug in a dev job can therefore break prod ingestion until someone runs <code>authorize</code> again. The token-health alarm (<a href="#quality">§5</a>) covers both environments.</p>
+</div>
+
+<!-- 3 -->
+<h2 id="incremental"><span class="num">3.</span>Incremental strategy</h2>
+<p>Per entity, <code>pipeline/config/qbo_entities.yml</code> declares the mode:</p>
+<pre><code>JournalEntry: {mode: incremental, lines: true,  partition: year(txn_date), cdc_deletes: true}
+Bill:         {mode: incremental, lines: true,  partition: year(txn_date), cdc_deletes: true}
+Account:      {mode: incremental, lines: false}
+TaxCode:      {mode: full}          # no MetaData.LastUpdatedTime filter
+Preferences:  {mode: full}
+Estimate:     {enabled: false}      # 0 rows today</code></pre>
+
+<p>The registry's <code>mode</code> says what an entity <em>supports</em>. Whether a given run backfills or goes incremental is decided at run time from the entity's state, described next.</p>
+
+<h3>Backfill once, then incremental automatically</h3>
+<p>Schedules always send <code>{"mode":"auto"}</code>. Nobody switches a flag after the first load: for each entity, <code>qbo_extract</code> reads its row in DynamoDB <code>qbo-ingest-state-&lt;env&gt;</code> and picks the path itself.</p>
+
+<div class="table-wrap"><table>
+  <thead><tr><th>Entity state</th><th>This run does</th><th>After the run passes quality</th></tr></thead>
+  <tbody>
+    <tr><td>no row, or <code>status = pending</code></td><td><strong>Backfill</strong>: every record, all history</td><td><code>status → incremental</code>, watermarks set</td></tr>
+    <tr><td><code>status = incremental</code></td><td><strong>Incremental</strong> from the watermark</td><td>watermarks advanced</td></tr>
+    <tr><td>run input <code>{"mode":"full","entities":[…]}</code></td><td>Backfill again for those entities only</td><td>back to incremental</td></tr>
+    <tr><td>registry <code>mode: full</code> (TaxCode, Preferences, …)</td><td>Full reload every run (a few rows)</td><td>nothing to track</td></tr>
+  </tbody>
+</table></div>
+
+<ul>
+  <li><strong>The switch is part of the commit.</strong> Step 4 writes <code>status = incremental</code> together with the watermarks, and only after merge and quality pass. If the first batch fails anywhere, nothing is committed, the entity stays <code>pending</code>, and the next run backfills it again from scratch. There is no half-loaded state to repair.</li>
+  <li><strong>The first batch is a single run.</strong> All 29 enabled entities backfill together in about 15–20 minutes of extract (measured 2026-12-16: 639s for Account, JournalEntry and Attachable, all tying to QBO <code>COUNT(*)</code>). Start it by hand after the first deploy (<code>start-execution</code> with <code>{"mode":"auto"}</code>) rather than waiting for 05:00. If the scheduled run fires while the backfill is still going, it waits on the API lease and then runs incrementally.</li>
+  <li><strong>New entities join on their own.</strong> Enabling an entity in <code>qbo_entities.yml</code> later gives it no state row, so the next scheduled run backfills that one entity while the rest stay incremental.</li>
+</ul>
+
+<h3>How each path reads QBO</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>Path</th><th>Query</th><th>Merge into silver</th></tr></thead>
+  <tbody>
+    <tr><td>Backfill</td><td><code>SELECT * FROM X ORDERBY Id</code>, 1,000 per page. Edits don't change <code>Id</code>, so the order stays stable across a many-page scan (verified: numeric order)</td><td>Replace the whole table (<code>INSERT OVERWRITE</code>), which also clears anything deleted before the load</td></tr>
+    <tr><td>Incremental</td><td><code>SELECT * FROM X WHERE MetaData.LastUpdatedTime &gt;= :wm ORDERBY MetaData.LastUpdatedTime</code></td><td><code>MERGE</code> on <code>id</code>; lines replaced per changed transaction</td></tr>
+    <tr><td>Deletes</td><td><code>GET /cdc?entities=…&amp;changedSince=:cdc_wm</code>, <code>status: "Deleted"</code></td><td>set <code>is_deleted</code>, <code>deleted_at</code></td></tr>
+    <tr><td>Weekly sweep</td><td><code>SELECT Id FROM X</code>, anti-join silver</td><td>catches deletes CDC no longer reaches</td></tr>
+  </tbody>
+</table></div>
+
+<ul>
+  <li><strong>Watermarks come from QBO's clock.</strong> Every QBO response carries a server <code>time</code>. The run records <code>T0</code>, the time on its first response, and commits <code>T0 − 15 min</code> as both the next watermark and the next <code>cdc_wm</code>. It does not use the latest <code>LastUpdatedTime</code> seen. On a multi-page scan, a record edited after its page was read would otherwise fall behind a later maximum and never be picked up. Starting from <code>T0</code> means anything touched during the run is re-read next time. MERGE is idempotent, so the overlap is harmless.</li>
+  <li><strong>CDC's 30-day limit is handled.</strong> If an entity's <code>cdc_wm</code> is more than 29 days old, for example after the pipeline was off for a month, the run adds an ID sweep for that entity instead of trusting CDC.</li>
+  <li><strong>Inactive records are included.</strong> QBO name lists (Account, Customer, Vendor, Class, …) return only <em>active</em> rows unless the query says <code>Active IN (true, false)</code>. Verified 2026-12-15: 98 of 753 accounts and 38 of 70 classes are inactive. Those entities carry <code>include_inactive: true</code> in the registry, so deactivations reach silver as updates.</li>
+  <li><strong>Voids are not deletes.</strong> QBO voids a transaction by zeroing its amounts and updating it, so voids arrive as ordinary updates.</li>
+</ul>
+
+<p>The state row holds <code>entity</code> (PK), <code>status</code>, <code>watermark</code>, <code>cdc_watermark</code>, <code>backfilled_at</code>, <code>last_run_id</code> and <code>last_row_count</code>.</p>
+
+<!-- 4 -->
+<h2 id="tables"><span class="num">4.</span>Table design</h2>
+
+<h3>Conventions</h3>
+<ul>
+  <li><strong>Databases:</strong> <code>qbo_bronze</code>, <code>qbo_silver</code>, <code>qbo_gold</code> in prod. Dev uses <code>dev_qbo_bronze</code>, <code>dev_qbo_silver</code>, <code>dev_qbo_gold</code>, because Glue database names are account-wide and both environments share one account. Table names are snake_case entity names (<code>journal_entry</code>, <code>bill_line</code>).</li>
+  <li><strong>Format:</strong> Iceberg <code>format-version=2</code>, Parquet + zstd, <code>write.merge.mode=copy-on-write</code> (small tables, read-heavy).</li>
+  <li><strong>References:</strong> <code>XxxRef {value, name}</code> becomes <code>xxx_id</code> + <code>xxx_name</code>, for example <code>vendor_id</code> and <code>vendor_name</code>.</li>
+  <li><strong>Timestamps:</strong> <code>MetaData.CreateTime</code> / <code>LastUpdatedTime</code> become <code>created_at</code> / <code>updated_at</code> (timestamp, UTC).</li>
+  <li><strong>Money</strong> is <code>decimal(18,2)</code>, never double. Rates and quantities are <code>decimal(18,6)</code>.</li>
+  <li><strong>Audit columns</strong> on every silver table: <code>realm_id</code>, <code>sync_token</code>, <code>is_deleted</code>, <code>deleted_at</code>, <code>_run_id</code>, <code>_extracted_at</code>, and <code>_raw</code> (the full JSON string of the source record). <code>_raw</code> means a field Intuit adds later is never lost: it can be promoted to a column with <code>ALTER TABLE ADD COLUMN</code> and backfilled from <code>_raw</code>.</li>
+  <li><strong>PII:</strong> <code>Employee.SSN</code> and <code>Attachable.TempDownloadUri</code> are dropped in the extract job and never written. Customer/Vendor/Employee addresses, phones and emails are tagged with an LF-Tag <code>pii=true</code>, and Lake Formation restricts them to a finance-admin role.</li>
+</ul>
+
+<h3>Bronze: one table</h3>
+<p><code>qbo_bronze.raw_entity</code>, append-only, partitioned by <code>entity, days(extracted_at)</code>.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>column</th><th>type</th></tr></thead>
+  <tbody>
+    <tr><td>realm_id</td><td>string</td></tr>
+    <tr><td>entity</td><td>string</td></tr>
+    <tr><td>id</td><td>string</td></tr>
+    <tr><td>sync_token</td><td>string</td></tr>
+    <tr><td>updated_at</td><td>timestamp</td></tr>
+    <tr><td>op</td><td>string (<code>upsert</code> / <code>delete</code>)</td></tr>
+    <tr><td>payload</td><td>string (JSON)</td></tr>
+    <tr><td>extracted_at</td><td>timestamp</td></tr>
+    <tr><td>run_id</td><td>string</td></tr>
+  </tbody>
+</table></div>
+<p><code>qbo_bronze.raw_report</code> holds <code>(report_name, params_json, as_of, payload, extracted_at, run_id)</code> and is partitioned by <code>report_name, as_of</code>.</p>
+<p>The JSONL files under <code>bronze/qbo/</code> are the replay source. The Iceberg bronze tables make them queryable. Retention: 400 days, through an S3 lifecycle rule and Iceberg <code>expire_snapshots</code>.</p>
+
+<h3>Silver: headers</h3>
+<p>Transactional headers share a common core:</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>column</th><th>type</th><th>source</th></tr></thead>
+  <tbody>
+    <tr><td>id</td><td>string</td><td><code>Id</code> (PK)</td></tr>
+    <tr><td>doc_number</td><td>string</td><td><code>DocNumber</code></td></tr>
+    <tr><td>txn_date</td><td>date</td><td><code>TxnDate</code></td></tr>
+    <tr><td>total_amt</td><td>decimal(18,2)</td><td><code>TotalAmt</code></td></tr>
+    <tr><td>currency</td><td>string</td><td><code>CurrencyRef.value</code></td></tr>
+    <tr><td>private_note</td><td>string</td><td><code>PrivateNote</code></td></tr>
+    <tr><td>created_at / updated_at</td><td>timestamp</td><td><code>MetaData</code></td></tr>
+    <tr class="muted"><td colspan="3">+ audit columns</td></tr>
+  </tbody>
+</table></div>
+
+<p>Entity-specific additions:</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>table</th><th>extra columns</th></tr></thead>
+  <tbody>
+    <tr><td><code>journal_entry</code></td><td>adjustment bool, recur_data_id</td></tr>
+    <tr><td><code>bill</code></td><td>vendor_id/name, ap_account_id/name, due_date, balance, sales_term_id</td></tr>
+    <tr><td><code>bill_payment</code></td><td>vendor_id/name, pay_type, bank_account_id (CheckPayment), cc_account_id (CreditCardPayment)</td></tr>
+    <tr><td><code>purchase</code></td><td>account_id/name (paid-from), payment_type, entity_id/name/type, credit bool</td></tr>
+    <tr><td><code>invoice</code></td><td>customer_id/name, due_date, balance, sales_term_id, po_number / sales_rep / reference_code (from <code>CustomField</code>)</td></tr>
+    <tr><td><code>payment</code></td><td>customer_id/name, deposit_to_account_id, payment_method_id, unapplied_amt</td></tr>
+    <tr><td><code>deposit</code></td><td>deposit_to_account_id/name</td></tr>
+    <tr><td><code>credit_memo</code>, <code>sales_receipt</code>, <code>refund_receipt</code></td><td>customer_id/name, balance / remaining_credit, deposit_to_account_id</td></tr>
+    <tr><td><code>vendor_credit</code></td><td>vendor_id/name, ap_account_id, balance</td></tr>
+    <tr><td><code>transfer</code></td><td>from_account_id/name, to_account_id/name, amount</td></tr>
+    <tr><td><code>credit_card_payment</code></td><td>bank_account_id, credit_card_account_id, amount</td></tr>
+  </tbody>
+</table></div>
+<p>Partitioning: <code>years(txn_date)</code> for <code>bill</code>, <code>invoice</code>, <code>payment</code>, <code>purchase</code> and <code>journal_entry</code>. Everything else is unpartitioned.</p>
+
+<h3>Silver: lines</h3>
+<p>One table per transaction type with lines. The key is <code>(txn_id, line_key)</code>.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>column</th><th>type</th><th>notes</th></tr></thead>
+  <tbody>
+    <tr><td>txn_id</td><td>string</td><td>parent <code>Id</code></td></tr>
+    <tr><td>line_key</td><td>string</td><td><code>Line.Id</code>, or <strong><code>#&lt;ordinal&gt;</code> when absent</strong> (Payment, BillPayment lines have no Id)</td></tr>
+    <tr><td>line_num</td><td>int</td><td></td></tr>
+    <tr><td>detail_type</td><td>string</td><td><code>JournalEntryLineDetail</code>, <code>AccountBasedExpenseLineDetail</code>, …</td></tr>
+    <tr><td>description</td><td>string</td><td></td></tr>
+    <tr><td>amount</td><td>decimal(18,2)</td><td></td></tr>
+    <tr><td>posting_type</td><td>string</td><td>JE only: <code>Debit</code> / <code>Credit</code></td></tr>
+    <tr><td>account_id / account_name</td><td>string</td><td><code>AccountRef</code> or <code>ItemAccountRef</code></td></tr>
+    <tr><td>item_id / item_name</td><td>string</td><td><code>SalesItemLineDetail</code> / <code>ItemBasedExpenseLineDetail</code></td></tr>
+    <tr><td>class_id / department_id</td><td>string</td><td></td></tr>
+    <tr><td>entity_id / entity_name / entity_type</td><td>string</td><td>JE <code>Entity</code>, line-level customer</td></tr>
+    <tr><td>billable_status</td><td>string</td><td></td></tr>
+    <tr><td>qty / unit_price</td><td>decimal(18,6)</td><td></td></tr>
+    <tr><td>tax_code_id</td><td>string</td><td></td></tr>
+    <tr><td>check_num</td><td>string</td><td>Deposit: <strong>Aspire BankDepositID join key</strong></td></tr>
+    <tr><td>linked_txn</td><td>array&lt;struct&lt;txn_id, txn_type, txn_line_id&gt;&gt;</td><td>Payment → Invoice, BillPayment → Bill, Deposit → Payment</td></tr>
+    <tr><td>txn_date</td><td>date</td><td>denormalized from header for pruning</td></tr>
+    <tr class="muted"><td colspan="3">+ <code>realm_id</code>, <code>is_deleted</code>, <code>_run_id</code></td></tr>
+  </tbody>
+</table></div>
+<p>Tables: <code>journal_entry_line</code>, <code>bill_line</code>, <code>purchase_line</code>, <code>invoice_line</code>, <code>payment_line</code>, <code>bill_payment_line</code>, <code>deposit_line</code>, <code>credit_memo_line</code>, <code>vendor_credit_line</code>, <code>sales_receipt_line</code>, <code>refund_receipt_line</code>. <code>SubTotalLineDetail</code> rows are dropped.</p>
+<p><strong>Line replace semantics:</strong> QBO can drop lines from an edited transaction. Lines for each changed <code>txn_id</code> are therefore replaced as a set in one MERGE (Spark 3.5 <code>WHEN NOT MATCHED BY SOURCE AND t.txn_id IN (changed ids) THEN DELETE</code>), not upserted row by row.</p>
+
+<h3>Silver: dimensions (SCD1, current state + <code>is_deleted</code>)</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>table</th><th>key columns</th></tr></thead>
+  <tbody>
+    <tr><td><code>account</code></td><td>name, fully_qualified_name, account_type, account_sub_type, classification, parent_id, active, current_balance</td></tr>
+    <tr><td><code>customer</code></td><td>display_name, company_name, parent_id, is_job, is_project, balance, active, + PII-tagged address/phone</td></tr>
+    <tr><td><code>vendor</code></td><td>display_name, vendor_1099, balance, active</td></tr>
+    <tr><td><code>employee</code></td><td>display_name, hired_date, active, <strong>no SSN</strong></td></tr>
+    <tr><td><code>attachable</code></td><td>file_name, content_type, size, attachable_ref → entity links</td></tr>
+    <tr><td><code>item</code>, <code>class</code>, <code>department</code>, <code>term</code>, <code>payment_method</code>, <code>tax_code</code>, <code>tax_rate</code>, <code>tax_agency</code>, <code>exchange_rate</code>, <code>budget</code> + <code>budget_detail</code></td><td>reference data, columns as in the API</td></tr>
+    <tr class="muted"><td><code>recurring_transaction</code>, <code>preferences</code></td><td><code>_raw</code> only for now</td></tr>
+  </tbody>
+</table></div>
+<p>SCD2 history of <code>account</code> (renames matter, see the <code>accounts.yml</code> comment) is cheap to derive later from Iceberg snapshots or bronze. It is not built in v1.</p>
+
+<h3>Silver: report snapshots</h3>
+<p><code>report_trial_balance</code>, <code>report_balance_sheet</code>, <code>report_profit_and_loss</code>, <code>report_aged_receivable_detail</code>, <code>report_aged_payable_detail</code>, <code>report_general_ledger</code>, <code>report_customer_balance</code>. Rows are flattened with <code>qbo/reports.py</code> (<code>iter_data_rows</code>, <code>iter_ledger_lines</code>) and keyed by <code>(as_of, row path)</code>. Each run overwrites its <code>as_of</code> partition.</p>
+
+<h3>Gold: the Excel-facing layer</h3>
+<p>Excel users only see <code>qbo_gold</code>. Bronze and silver are not granted to them. Gold objects are Athena <strong>views</strong> over silver, so they always show the latest merged data, with no extra job and nothing to refresh. They are shaped for Power Query:</p>
+<ul>
+  <li>Flat, one row per business fact, no arrays or JSON. <code>linked_txn</code> is exploded.</li>
+  <li>Human column names with no <code>_id</code>-only columns: <code>vendor_name</code> sits next to <code>vendor_id</code>, and every account column carries <code>account_full_name</code>.</li>
+  <li>Signed <code>debit</code>, <code>credit</code> and <code>net_amount</code> columns, plus <code>fiscal_year</code>, <code>fiscal_month</code> and <code>period</code> (<code>2026-10</code>), so PivotTables work without formulas.</li>
+  <li>Small enough for a sheet. Excel caps at 1,048,576 rows. <code>gl_detail</code> is about 500k lines over all history, so the default view (<code>gl_detail_recent</code>) shows the current and prior fiscal year. The full view is for Data Model / Power Pivot loads, not sheets.</li>
+</ul>
+<div class="table-wrap"><table>
+  <thead><tr><th>view</th><th>grain</th><th>replaces</th></tr></thead>
+  <tbody>
+    <tr><td><code>gl_detail</code> / <code>gl_detail_recent</code></td><td>one GL posting (union of all <code>*_line</code>, signed by account)</td><td>GeneralLedger report pulls</td></tr>
+    <tr><td><code>trial_balance_monthly</code></td><td>account × period</td><td>TrialBalance exports</td></tr>
+    <tr><td><code>ar_open_items</code>, <code>ap_open_items</code></td><td>open invoice / bill with aging bucket</td><td><code>ap-aging</code>, AR aging extracts</td></tr>
+    <tr><td><code>cash_activity</code></td><td>bank-account posting</td><td><code>cash-recon</code> QBO side</td></tr>
+    <tr><td><code>over_under_monthly</code></td><td>period</td><td><code>over-under</code> QBO side</td></tr>
+    <tr><td><code>bills</code>, <code>payments</code>, <code>deposits</code>, <code>vendors</code>, <code>customers</code>, <code>accounts</code></td><td>header / dimension, PII columns omitted</td><td>ad-hoc lookups</td></tr>
+  </tbody>
+</table></div>
+<p><code>gl_detail</code> is checked against <code>report_trial_balance</code> (<a href="#quality">§5</a>).</p>
+
+<h3>Excel connection</h3>
+<ul>
+  <li><strong>Driver:</strong> Amazon Athena ODBC driver 2.x (Windows and Mac), with a DSN pointing at region <code>us-east-2</code>, workgroup <code>dkc-finance-prod</code>, catalog <code>AwsDataCatalog</code>, database <code>qbo_gold</code>.</li>
+  <li><strong>Auth:</strong> each finance user signs in through IAM Identity Center and gets the permission set <code>FinanceAnalyst</code>. The DSN uses the <em>Browser SSO OIDC</em> / <em>IAM Identity Center</em> auth type, so no access keys are stored in workbooks. If Identity Center is not set up yet, the fallback is one IAM user per person with keys in <code>~/.aws/credentials</code> and DSN auth type <em>IAM Profile</em>. Keys are rotated every 90 days.</li>
+  <li><strong>Permissions:</strong> <code>FinanceAnalyst</code> gets Lake Formation <code>SELECT</code> on <code>qbo_gold</code> only, plus <code>athena:StartQueryExecution</code> etc. on the one workgroup. The workgroup enforces its result location and a per-query scan limit (1 GB), so a runaway refresh cannot cost money.</li>
+  <li><strong>Workbook pattern:</strong> Data → Get Data → ODBC → DSN → a native query such as <code>SELECT * FROM qbo_gold.gl_detail_recent WHERE period &gt;= '2026-01'</code>. <em>Refresh All</em> re-runs it. A starter workbook <code>excel/QBO_Mart.xlsx</code> with the common queries is checked into the repo.</li>
+  <li><strong>Freshness in Excel:</strong> every gold view has a <code>data_as_of</code> column (max <code>_extracted_at</code>), so a stale refresh is visible on the sheet.</li>
+</ul>
+
+<!-- 5 -->
+<h2 id="quality"><span class="num">5.</span>Data quality</h2>
+<p>These checks run in step 3. A failure stops the watermark commit and sends an alert, following the repo's habit of failing loudly instead of reading a quiet zero.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>#</th><th>Check</th><th>Rule</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td><strong>Count tie</strong></td><td><code>COUNT(*)</code> from QBO, captured by extract in the manifest, equals silver <code>count(*) WHERE NOT is_deleted</code>, per entity</td></tr>
+    <tr><td>2</td><td><strong>JE balance</strong></td><td>for each <code>journal_entry</code>, Σ debit = Σ credit</td></tr>
+    <tr><td>3</td><td><strong>Header = Σ lines</strong></td><td><code>total_amt</code> equals the sum of non-subtotal line amounts (bill, invoice, purchase, deposit)</td></tr>
+    <tr><td>4</td><td><strong>Trial balance tie</strong></td><td>weekly / month-end: <code>gold.gl_detail</code> balances by account equal <code>report_trial_balance</code></td></tr>
+    <tr><td>5</td><td><strong>Freshness</strong></td><td>max <code>updated_at</code> is within 26h on business days (CloudWatch alarm, independent of the pipeline)</td></tr>
+    <tr><td>6</td><td><strong>Token health</strong></td><td>the extract job emits days-since-authorize. An alarm fires at 80 days, and <code>ReauthorizationRequired</code> pages immediately</td></tr>
+  </tbody>
+</table></div>
+
+<!-- 6 -->
+<h2 id="layout"><span class="num">6.</span>Repo layout</h2>
+<p>The repo separates the data pipeline from the analytics (reconciliation) workflow. Both import shared connectors and never each other.</p>
+<pre><code>config/accounts.yml                     # shared: realm, minor version, account names
+src/dkc_finance_mart/
+  connectors/                           # shared by pipeline and analytics
+    config.py, secretstore.py           # settings; refresh token store (file | aws)
+    qbo/client.py, tokens.py            # paged /query + keyset query_page, /cdc; OAuth rotation
+    qbo/lease.py                        # shared qbo-api-lease acquire/renew/release (Glue + CLI)
+  pipeline/
+    registry.py                         # loads pipeline/config/qbo_entities.yml
+    runmode.py                          # backfill | incremental | full, server-time watermarks
+    extract.py                          # keyset backfill / watermark query + CDC + id sweep → JSONL + manifest
+    flatten.py                          # pure: QBO dict → header row + line rows; silver DDL
+    sql.py                              # Spark SQL builders (create, MERGE, overwrite, quality)
+    runtime.py                          # Glue helpers: secrets→env, Iceberg conf, manifest IO
+  analytics/                            # reconciliation extracts (not part of the pipeline)
+pipeline/
+  README.md                             # deployment + operations
+  config/qbo_entities.yml               # entity registry: mode, lines, partition, cdc, drop_fields, include_inactive
+  glue/jobs/qbo_extract.py              # thin entrypoint: secrets→env, lease, run_extract
+  glue/jobs/qbo_merge.py                # read manifest, flatten, MERGE into silver
+  glue/jobs/qbo_quality.py              # count tie, JE balance; weekly maintenance
+  infra/terraform/
+    bootstrap/                          # state bucket, GitHub OIDC (one account)
+    shared/                             # QBO secrets, api lease table, artifacts bucket
+    modules/qbo_pipeline/               # s3, glue dbs+jobs, sfn, scheduler, ddb, sns, iam, athena
+    envs/dev/  envs/prod/               # backend (S3 + use_lockfile), module call
+  docs/design/                          # this document + entity probe
+analytics/                              # cash-flow snapshots, generated reports, guide
+.github/workflows/
+  ci.yml                                # PR: lint, test, tf fmt/validate/plan
+  deploy.yml                            # main: build → dev apply → smoke → approve → prod
+tests/pipeline/                         # test_flatten, test_extract, test_registry_runmode, test_lease_sql
+<em>planned (phase 4):</em> pipeline/glue/ddl/gold/*.sql, excel/QBO_Mart.xlsx, docs/excel-odbc-setup.md</code></pre>
+<p><code>flatten.py</code> holds all the shape logic and runs as plain Python, which keeps the testing approach the repo already uses: fixtures, no network, no Spark. The Glue job only calls it inside <code>mapPartitions</code>.</p>
+
+<!-- 7 -->
+<h2 id="terraform"><span class="num">7.</span>Terraform</h2>
+<p>Single-account layout, with separate states in one S3 backend bucket and native locking (<code>use_lockfile = true</code>, TF ≥ 1.10). Every stack sets <code>provider "aws" { region = "us-east-2" }</code>, and the backend bucket lives there too. Glue sets <code>AWS_REGION</code> in its jobs, which <code>secretstore.py</code> now relies on instead of a hard-coded default.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>stack</th><th>state key</th><th>owns</th></tr></thead>
+  <tbody>
+    <tr><td><code>bootstrap/</code> (applied by hand once)</td><td><code>bootstrap.tfstate</code></td><td>state bucket, GitHub OIDC provider + <code>gha-*</code> roles</td></tr>
+    <tr><td><code>shared/</code></td><td><code>shared.tfstate</code></td><td>QBO secrets, <code>qbo-api-lease</code> table, artifacts bucket, LF-tags, FinanceAnalyst permission set</td></tr>
+    <tr><td><code>envs/dev</code>, <code>envs/prod</code></td><td><code>dev.tfstate</code>, <code>prod.tfstate</code></td><td>everything in <code>qbo_pipeline</code>, named <code>*-dev</code> / <code>*-prod</code>, dev databases prefixed <code>dev_</code></td></tr>
+  </tbody>
+</table></div>
+<p>Env modules read <code>shared/</code> outputs through <code>terraform_remote_state</code>. IAM policies scope each env role to its own bucket, databases and state machine, except for the shared secret and lease table, which both envs use by design.</p>
+
+<h3>Shared stack</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>Resource</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td><code>aws_secretsmanager_secret</code> ×2</td><td><code>qbo/dkc/refresh_token</code>, <code>qbo/dkc/client</code>. Used by dev, prod and the laptop CLI. Values are set out of band, never in state</td></tr>
+    <tr><td><code>aws_dynamodb_table</code> qbo-api-lease</td><td>TTL on <code>expires_at</code>; holds the single API lease</td></tr>
+    <tr><td><code>aws_s3_bucket</code> dkc-artifacts</td><td>wheels, job scripts and DDL, keyed <code>qbo/&lt;sha&gt;/</code>; both envs read from it</td></tr>
+    <tr><td><code>aws_lakeformation_lf_tag</code></td><td><code>pii</code></td></tr>
+    <tr><td><code>aws_ssoadmin_permission_set</code> FinanceAnalyst</td><td>Athena on the prod workgroup + Glue catalog read + LF data access (if Identity Center is enabled)</td></tr>
+  </tbody>
+</table></div>
+
+<h3>Module <code>qbo_pipeline</code> (per env)</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>Resource</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td><code>aws_s3_bucket</code> dkc-lake-&lt;env&gt;</td><td>SSE-KMS, versioning, lifecycle on <code>bronze/</code>, block public</td></tr>
+    <tr><td><code>aws_glue_catalog_database</code> ×3</td><td><code>qbo_bronze</code>, <code>qbo_silver</code>, <code>qbo_gold</code> (dev: <code>dev_</code> prefix)</td></tr>
+    <tr><td><code>aws_glue_job</code> ×3</td><td>glue_version 5.x, <code>--datalake-formats iceberg</code>, <code>--additional-python-modules s3://dkc-artifacts/qbo/&lt;sha&gt;/dkc_finance_mart.whl</code>, <code>--conf spark.sql.catalog.glue_catalog=…</code>, <code>max_concurrent_runs</code> 4 for merge, timeout 60</td></tr>
+    <tr><td>Iceberg maintenance</td><td>compaction, snapshot expiry (7d) and orphan-file cleanup run in <code>qbo_quality</code> on the weekly execution. <code>aws_glue_catalog_table_optimizer</code> needs the tables at plan time, and the jobs create them</td></tr>
+    <tr><td><code>aws_sfn_state_machine</code></td><td>ASL from <code>templatefile()</code>; X-Ray + CloudWatch logs (ERROR level); 4h timeout; skips merges for entities with no changes</td></tr>
+    <tr><td><code>aws_scheduler_schedule</code> ×2</td><td><code>cron(0 5 * * ? *)</code> daily, <code>cron(0 6 ? * SUN *)</code> weekly (a month-end schedule comes with the report snapshots in phase 4); <code>schedule_expression_timezone = "America/New_York"</code>; input <code>{"mode":"auto"}</code> (weekly adds <code>"id_sweep":true</code> and reports); gated by <code>schedule_enabled</code> (off in dev)</td></tr>
+    <tr><td><code>aws_dynamodb_table</code> qbo-ingest-state-&lt;env&gt;</td><td>watermarks; on-demand, PITR</td></tr>
+    <tr><td><code>aws_sns_topic</code> + subscriptions</td><td>alerts</td></tr>
+    <tr><td><code>aws_cloudwatch_metric_alarm</code></td><td>SFN <code>ExecutionsFailed</code>, freshness, token age</td></tr>
+    <tr><td><code>aws_athena_workgroup</code> dkc-finance-&lt;env&gt;</td><td>result bucket, enforced config, 1 GB per-query scan limit (Excel refreshes)</td></tr>
+    <tr><td><code>aws_lakeformation_permissions</code></td><td><code>FinanceAnalyst</code> → SELECT on gold only; <code>finance-admin</code> → silver incl. PII</td></tr>
+    <tr><td>IAM roles</td><td><code>qbo-glue-&lt;env&gt;</code> (own lake bucket and databases, artifacts read, secret get/put on the shared token only, lease + state tables), <code>qbo-sfn-&lt;env&gt;</code>, <code>qbo-scheduler-&lt;env&gt;</code></td></tr>
+  </tbody>
+</table></div>
+
+<h3>GitHub OIDC</h3>
+<p><code>bootstrap/</code> creates an IAM OIDC provider for <code>token.actions.githubusercontent.com</code>. It provides two roles, both trusting only <code>repo:yuffyz/dkc-finance-mart</code>: <code>gha-qbo-plan</code> (read-only, any ref) and <code>gha-qbo-deploy-&lt;env&gt;</code> (subject <code>environment:&lt;env&gt;</code>; the GitHub environment's branch policy limits it to <code>main</code>). There are no long-lived AWS keys in GitHub.</p>
+
+<!-- 8 -->
+<h2 id="cicd"><span class="num">8.</span>CI/CD (GitHub Actions)</h2>
+<h3><code>ci.yml</code>: on pull requests</h3>
+<ol>
+  <li><code>ruff check</code>, <code>pytest</code> on Python 3.11 (matches Glue 5)</li>
+  <li><code>python -m build</code> → wheel (artifact)</li>
+  <li><code>terraform fmt -check</code>, <code>validate</code>, <code>tflint</code>, <code>checkov</code> (or <code>trivy config</code>)</li>
+  <li><code>terraform plan</code> for dev with the <code>gha-qbo-plan</code> role, shown in the job summary</li>
+</ol>
+<h3><code>deploy.yml</code>: on push to <code>main</code></h3>
+<ol>
+  <li>Build the wheel and upload it with <code>pipeline/glue/jobs/*.py</code> and the two config files to <code>s3://dkc-artifacts-429870640818/qbo/&lt;sha&gt;/</code></li>
+  <li><code>terraform apply -var artifact_sha=&lt;sha&gt;</code> in <strong>dev</strong>. Job definitions point at the immutable SHA path, so rollback means re-applying the previous SHA.</li>
+  <li>Apply <code>glue/ddl/gold/*.sql</code> through Athena (<code>CREATE OR REPLACE VIEW</code>, so it is idempotent). Views are code, versioned and deployed with the jobs.</li>
+  <li><strong>Smoke test:</strong> <code>aws stepfunctions start-execution</code> with <code>{"mode":"auto","entities":["Account","Class"]}</code> and wait for <code>SUCCEEDED</code>. That's a backfill on a fresh environment and incremental afterwards, so both paths get exercised over time.</li>
+  <li>GitHub Environment <code>prod</code> with required reviewers acts as the manual gate</li>
+  <li><code>terraform apply</code> in <strong>prod</strong> with the same SHA, then apply the gold views there</li>
+</ol>
+<p>Schedules are part of the Terraform state, so the deployment also deploys the schedule. A <code>schedule_enabled</code> variable lets dev run on demand only.</p>
+
+<!-- 9 -->
+<h2 id="cost"><span class="num">9.</span>Cost (rough, prod)</h2>
+<div class="table-wrap"><table>
+  <thead><tr><th>Item</th><th class="n">Estimate / month</th></tr></thead>
+  <tbody>
+    <tr><td>Glue: daily extract (2 DPU × ~3 min) + merge (≈10 entities × 2 DPU × ~1.5 min)</td><td class="n">~$10</td></tr>
+    <tr><td>Weekly sweep + month-end reports</td><td class="n">~$3</td></tr>
+    <tr><td>Glue table optimizers</td><td class="n">~$2–5</td></tr>
+    <tr><td>S3, DynamoDB, Step Functions, Secrets Manager, Athena</td><td class="n">&lt; $5</td></tr>
+    <tr class="total"><td>Total</td><td class="n">≈ $20–25</td></tr>
+  </tbody>
+</table></div>
+<p>Glue Flex execution for the scheduled runs would roughly halve the Glue cost if a few minutes of start latency are acceptable.</p>
+
+<!-- 10 -->
+<h2 id="plan"><span class="num">10.</span>Plan</h2>
+<div class="phases">
+  <div class="phase core">
+    <div class="badge">0</div>
+    <div>
+      <h4>Prereqs</h4>
+      <p>Bootstrap TF state + GitHub OIDC; apply <code>shared/</code> (secrets, lease table, artifacts bucket); <strong>migrate the refresh token to Secrets Manager</strong> and retire <code>~/.dkc</code> (laptop switches to <code>SECRET_BACKEND=aws</code>); add the API lease to <code>TokenManager</code> / CLI.</p>
+      <p class="done"><code>doctor</code> passes against Secrets Manager while holding the lease.</p>
+    </div>
+  </div>
+  <div class="phase core">
+    <div class="badge">1</div>
+    <div>
+      <h4>Skeleton + bronze</h4>
+      <p><code>pyproject.toml</code>, <code>pipeline/registry.py</code> + <code>extract.py</code> + <code>connectors/qbo/lease.py</code>, <code>qbo_extract</code> job, S3/Glue/IAM/SFN (extract step only), CI.</p>
+      <p class="done">A manual dev run full-loads all enabled entities to bronze; manifest counts match the probe; a concurrent laptop <code>doctor</code> waits on the lease instead of refreshing.</p>
+    </div>
+  </div>
+  <div class="phase core">
+    <div class="badge">2</div>
+    <div>
+      <h4>Silver</h4>
+      <p><code>flatten.py</code> + tests, DDL, <code>qbo_merge</code>, Map state; headers, lines and dimensions for all tier-1 entities.</p>
+      <p class="done">Count tie and JE balance checks are green on the full load.</p>
+    </div>
+  </div>
+  <div class="phase core">
+    <div class="badge">3</div>
+    <div>
+      <h4>Incremental + ops</h4>
+      <p>State table with the <code>pending → incremental</code> switch, server-time watermarks, CDC deletes, weekly ID sweep, schedules, SNS and alarms, table optimizers, <code>deploy.yml</code> with the prod gate.</p>
+      <p class="done">The first prod run backfills every entity and the next run is incremental for all of them; resetting one entity with <code>mode=full</code> backfills only that one; 5 consecutive scheduled daily runs green in prod; a real delete seen in CDC flows through to <code>is_deleted</code>, and a void arrives as an update.</p>
+    </div>
+  </div>
+  <div class="phase">
+    <div class="badge">4</div>
+    <div>
+      <h4>Reports + gold + Excel</h4>
+      <p>Report snapshots, gold views (<a href="#tables">§4</a>), TB tie, FinanceAnalyst access, ODBC DSN guide, starter <code>excel/QBO_Mart.xlsx</code>.</p>
+      <p class="done">A finance user refreshes the starter workbook from Excel; <code>trial_balance_monthly</code> for 2026-10 matches the QBO TrialBalance report.</p>
+    </div>
+  </div>
+  <div class="phase">
+    <div class="badge">5</div>
+    <div>
+      <h4>Later</h4>
+      <p>Aspire API through the same pattern (<code>aspire/client.py</code> already pages OData); Attachable file download; SCD2 account history.</p>
+    </div>
+  </div>
+</div>
+<p>Phases 0–3 are the core ask, roughly 2–3 weeks of focused work. Phase 4 is what makes the warehouse pay back inside this repo.</p>
+
+<!-- 11 -->
+<h2 id="questions"><span class="num">11.</span>Open questions</h2>
+<p>Resolved 2026-12-01: one account, Excel consumers, dev shares the production token. Region moved to <code>us-east-2</code> on 2026-12-15, because the account blocks <code>us-east-1</code> (see the decisions at the top).</p>
+<ol class="questions">
+  <li><strong>IAM Identity Center:</strong> is it enabled in the account? This decides whether Excel users get SSO or per-person IAM keys (<a href="#tables">§4 Excel connection</a>).</li>
+  <li><strong>Who gets Excel access:</strong> list of finance users, and whether anyone needs PII (customer addresses) or only the gold views.</li>
+  <li><strong>The 32 invoices dated 2026:</strong> confirm whether these are non-Aspire (legacy customers) so the README statement stays accurate.</li>
+  <li><strong>Retention of PII columns:</strong> are customer addresses needed at all? If not, drop them at extract as well.</li>
+</ol>
+
+<footer>dkc-finance-mart · docs/design/qbo-ingestion-glue-iceberg.html</footer>
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,592 @@
+{
+ "Account": {
+  "count": 654,
+  "fields": [
+   "AccountSubType",
+   "AccountType",
+   "Active",
+   "Classification",
+   "CurrencyRef",
+   "CurrentBalance",
+   "CurrentBalanceWithSubAccounts",
+   "FullyQualifiedName",
+   "Id",
+   "MetaData",
+   "Name",
+   "SubAccount",
+   "SyncToken",
+   "domain",
+   "sparse"
+  ]
+ },
+ "Attachable": {
+  "count": 108485,
+  "fields": [
+   "AttachableRef",
+   "ContentType",
+   "FileAccessUri",
+   "FileName",
+   "Id",
+   "MetaData",
+   "Size",
+   "SyncToken",
+   "TempDownloadUri",
+   "documentId",
+   "domain",
+   "sparse"
+  ]
+ },
+ "Bill": {
+  "count": 37096,
+  "fields": [
+   "APAccountRef",
+   "Balance",
+   "CurrencyRef",
+   "DocNumber",
+   "DueDate",
+   "Id",
+   "Line",
+   "LinkedTxn",
+   "MetaData",
+   "SalesTermRef",
+   "SyncToken",
+   "TotalAmt",
+   "TxnDate",
+   "VendorAddr",
+   "VendorRef",
+   "domain",
+   "sparse"
+  ]
+ },
+ "BillPayment": {
+  "count": 7922,
+  "fields": [
+   "CheckPayment",
+   "CurrencyRef",
+   "Id",
+   "Line",
+   "MetaData",
+   "PayType",
+   "SyncToken",
+   "TotalAmt",
+   "TxnDate",
+   "VendorRef",
+   "domain",
+   "sparse"
+  ]
+ },
+ "Budget": {
+  "count": 1,
+  "fields": [
+   "Active",
+   "BudgetDetail",
+   "BudgetEntryType",
+   "BudgetType",
+   "EndDate",
+   "Id",
+   "MetaData",
+   "Name",
+   "StartDate",
+   "SyncToken",
+   "domain",
+   "sparse"
+  ]
+ },
+ "Class": {
+  "count": 32,
+  "fields": [
+   "Active",
+   "FullyQualifiedName",
+   "Id",
+   "MetaData",
+   "Name",
+   "SubClass",
+   "SyncToken",
+   "domain",
+   "sparse"
+  ]
+ },
+ "CompanyCurrency": {
+  "count": 0,
+  "fields": []
+ },
+ "CreditMemo": {
+  "count": 198,
+  "fields": [
+   "ApplyTaxAfterDiscount",
+   "Balance",
+   "BillAddr",
+   "CurrencyRef",
+   "CustomField",
+   "CustomerMemo",
+   "CustomerRef",
+   "DocNumber",
+   "EmailStatus",
+   "FreeFormAddress",
+   "Id",
+   "Line",
+   "MetaData",
+   "PrintStatus",
+   "RemainingCredit",
+   "ShipAddr",
+   "ShipFromAddr",
+   "SyncToken",
+   "TotalAmt",
+   "TxnDate",
+   "TxnTaxDetail",
+   "domain",
+   "sparse"
+  ]
+ },
+ "CreditCardPayment": {
+  "count": 505,
+  "fields": [
+   "Amount",
+   "BankAccountRef",
+   "CreditCardAccountRef",
+   "CurrencyRef",
+   "Id",
+   "MetaData",
+   "PrintStatus",
+   "SyncToken",
+   "TxnDate",
+   "domain",
+   "sparse"
+  ]
+ },
+ "Customer": {
+  "count": 16849,
+  "fields": [
+   "Active",
+   "Balance",
+   "BalanceWithJobs",
+   "BillAddr",
+   "BillWithParent",
+   "CompanyName",
+   "CurrencyRef",
+   "DefaultTaxCodeRef",
+   "DisplayName",
+   "FullyQualifiedName",
+   "Id",
+   "IsProject",
+   "Job",
+   "MetaData",
+   "PreferredDeliveryMethod",
+   "PrimaryPhone",
+   "PrintOnCheckName",
+   "SalesTermRef",
+   "ShipAddr",
+   "SyncToken",
+   "Taxable",
+   "V4IDPseudonym",
+   "domain",
+   "sparse"
+  ]
+ },
+ "CustomerType": {
+  "count": 0,
+  "fields": []
+ },
+ "Department": {
+  "count": 9,
+  "fields": [
+   "Active",
+   "FullyQualifiedName",
+   "Id",
+   "MetaData",
+   "Name",
+   "SubDepartment",
+   "SyncToken",
+   "domain",
+   "sparse"
+  ]
+ },
+ "Deposit": {
+  "count": 4126,
+  "fields": [
+   "CurrencyRef",
+   "DepositToAccountRef",
+   "Id",
+   "Line",
+   "MetaData",
+   "SyncToken",
+   "TotalAmt",
+   "TxnDate",
+   "TxnTaxDetail",
+   "domain",
+   "sparse"
+  ]
+ },
+ "Employee": {
+  "count": 362,
+  "fields": [
+   "Active",
+   "BillableTime",
+   "DisplayName",
+   "FamilyName",
+   "GivenName",
+   "HiredDate",
+   "Id",
+   "MetaData",
+   "MiddleName",
+   "Mobile",
+   "PrimaryAddr",
+   "PrintOnCheckName",
+   "SSN",
+   "SyncToken",
+   "V4IDPseudonym",
+   "domain",
+   "sparse"
+  ]
+ },
+ "Estimate": {
+  "count": 0,
+  "fields": []
+ },
+ "Invoice": {
+  "count": 28326,
+  "fields": [
+   "AllowIPNPayment",
+   "AllowOnlineACHPayment",
+   "AllowOnlineAffirmPayment",
+   "AllowOnlineCreditCardPayment",
+   "AllowOnlinePayPalPayment",
+   "AllowOnlinePayment",
+   "ApplyTaxAfterDiscount",
+   "Balance",
+   "BillAddr",
+   "CurrencyRef",
+   "CustomField",
+   "CustomerMemo",
+   "CustomerRef",
+   "DocNumber",
+   "DueDate",
+   "EmailStatus",
+   "FreeFormAddress",
+   "Id",
+   "Line",
+   "LinkedTxn",
+   "MetaData",
+   "PrintStatus",
+   "SalesTermRef",
+   "ShipAddr",
+   "SyncToken",
+   "TotalAmt",
+   "TxnDate",
+   "TxnTaxDetail",
+   "domain",
+   "sparse"
+  ]
+ },
+ "Item": {
+  "count": 78,
+  "fields": [
+   "Active",
+   "Description",
+   "FullyQualifiedName",
+   "Id",
+   "IncomeAccountRef",
+   "MetaData",
+   "Name",
+   "PurchaseCost",
+   "SyncToken",
+   "Taxable",
+   "TrackQtyOnHand",
+   "Type",
+   "UnitPrice",
+   "domain",
+   "sparse"
+  ]
+ },
+ "JournalCode": {
+  "count": 0,
+  "fields": []
+ },
+ "JournalEntry": {
+  "count": 7958,
+  "fields": [
+   "Adjustment",
+   "CurrencyRef",
+   "DocNumber",
+   "Id",
+   "Line",
+   "MetaData",
+   "PrivateNote",
+   "RecurDataRef",
+   "SyncToken",
+   "TotalAmt",
+   "TxnDate",
+   "TxnTaxDetail",
+   "domain",
+   "sparse"
+  ]
+ },
+ "Payment": {
+  "count": 22909,
+  "fields": [
+   "CurrencyRef",
+   "CustomerRef",
+   "DepositToAccountRef",
+   "Id",
+   "Line",
+   "MetaData",
+   "PaymentMethodRef",
+   "ProcessPayment",
+   "SyncToken",
+   "TotalAmt",
+   "TxnDate",
+   "UnappliedAmt",
+   "domain",
+   "sparse"
+  ]
+ },
+ "PaymentMethod": {
+  "count": 16,
+  "fields": [
+   "Active",
+   "Id",
+   "MetaData",
+   "Name",
+   "SyncToken",
+   "Type",
+   "domain",
+   "sparse"
+  ]
+ },
+ "Preferences": {
+  "count": 1,
+  "fields": [
+   "AccountingInfoPrefs",
+   "CurrencyPrefs",
+   "EmailMessagesPrefs",
+   "Id",
+   "MetaData",
+   "OtherPrefs",
+   "ProductAndServicesPrefs",
+   "ReportPrefs",
+   "SalesFormsPrefs",
+   "SyncToken",
+   "TaxPrefs",
+   "TimeTrackingPrefs",
+   "VendorAndPurchasesPrefs",
+   "domain",
+   "sparse"
+  ]
+ },
+ "Purchase": {
+  "count": 23406,
+  "fields": [
+   "AccountRef",
+   "Credit",
+   "CurrencyRef",
+   "Id",
+   "Line",
+   "MetaData",
+   "PaymentType",
+   "PurchaseEx",
+   "SyncToken",
+   "TotalAmt",
+   "TxnDate",
+   "domain",
+   "sparse"
+  ]
+ },
+ "PurchaseOrder": {
+  "count": 0,
+  "fields": []
+ },
+ "RecurringTransaction": {
+  "count": 13,
+  "fields": [
+   "JournalEntry"
+  ]
+ },
+ "RefundReceipt": {
+  "count": 1,
+  "fields": [
+   "ApplyTaxAfterDiscount",
+   "Balance",
+   "BillAddr",
+   "BillEmail",
+   "CreditCardPayment",
+   "CurrencyRef",
+   "CustomField",
+   "CustomerMemo",
+   "CustomerRef",
+   "DepositToAccountRef",
+   "DocNumber",
+   "FreeFormAddress",
+   "Id",
+   "Line",
+   "MetaData",
+   "PaymentMethodRef",
+   "PrintStatus",
+   "PrivateNote",
+   "ProjectRef",
+   "SyncToken",
+   "TotalAmt",
+   "TxnDate",
+   "TxnTaxDetail",
+   "domain",
+   "sparse"
+  ]
+ },
+ "SalesReceipt": {
+  "count": 14,
+  "fields": [
+   "ApplyTaxAfterDiscount",
+   "Balance",
+   "BillAddr",
+   "CurrencyRef",
+   "CustomField",
+   "CustomerMemo",
+   "CustomerRef",
+   "DepositToAccountRef",
+   "DocNumber",
+   "EmailStatus",
+   "FreeFormAddress",
+   "Id",
+   "Line",
+   "MetaData",
+   "PaymentMethodRef",
+   "PrintStatus",
+   "ShipAddr",
+   "ShipFromAddr",
+   "SyncToken",
+   "TotalAmt",
+   "TxnDate",
+   "TxnTaxDetail",
+   "domain",
+   "sparse"
+  ]
+ },
+ "TaxAgency": {
+  "count": 2,
+  "fields": [
+   "DisplayName",
+   "Id",
+   "MetaData",
+   "SyncToken",
+   "TaxAgencyConfig",
+   "TaxTrackedOnPurchases",
+   "TaxTrackedOnSales",
+   "domain",
+   "sparse"
+  ]
+ },
+ "TaxCode": {
+  "count": 6,
+  "fields": [
+   "Description",
+   "Id",
+   "MetaData",
+   "Name",
+   "TaxGroup",
+   "Taxable"
+  ]
+ },
+ "TaxRate": {
+  "count": 7,
+  "fields": [
+   "Active",
+   "AgencyRef",
+   "Description",
+   "DisplayType",
+   "Id",
+   "MetaData",
+   "Name",
+   "RateValue",
+   "SpecialTaxType",
+   "SyncToken",
+   "domain",
+   "sparse"
+  ]
+ },
+ "Term": {
+  "count": 10,
+  "fields": [
+   "Active",
+   "DiscountDays",
+   "DiscountPercent",
+   "DueDays",
+   "Id",
+   "MetaData",
+   "Name",
+   "SyncToken",
+   "Type",
+   "domain",
+   "sparse"
+  ]
+ },
+ "TimeActivity": {
+  "count": 0,
+  "fields": []
+ },
+ "Transfer": {
+  "count": 469,
+  "fields": [
+   "Amount",
+   "CurrencyRef",
+   "FromAccountRef",
+   "Id",
+   "MetaData",
+   "SyncToken",
+   "ToAccountRef",
+   "TxnDate",
+   "domain",
+   "sparse"
+  ]
+ },
+ "Vendor": {
+  "count": 2449,
+  "fields": [
+   "Active",
+   "Balance",
+   "BillRate",
+   "CostRate",
+   "CurrencyRef",
+   "DisplayName",
+   "Id",
+   "MetaData",
+   "PrintOnCheckName",
+   "SyncToken",
+   "V4IDPseudonym",
+   "Vendor1099",
+   "domain",
+   "sparse"
+  ]
+ },
+ "VendorCredit": {
+  "count": 511,
+  "fields": [
+   "APAccountRef",
+   "Balance",
+   "CurrencyRef",
+   "DocNumber",
+   "Id",
+   "Line",
+   "MetaData",
+   "SyncToken",
+   "TotalAmt",
+   "TxnDate",
+   "VendorAddr",
+   "VendorRef",
+   "domain",
+   "sparse"
+  ]
+ },
+ "CompanyInfo": {
+  "count": 0,
+  "fields": []
+ },
+ "ExchangeRate": {
+  "count": 100,
+  "fields": [
+   "AsOfDate",
+   "MetaData",
+   "Rate",
+   "SourceCurrencyCode",
+   "TargetCurrencyCode"
+  ]
+ }
+}
