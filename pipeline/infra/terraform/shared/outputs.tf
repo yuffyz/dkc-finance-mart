@@ -25,3 +25,11 @@ output "lease_table_arn" {
 output "artifacts_bucket" {
   value = aws_s3_bucket.artifacts.bucket
 }
+
+output "aspire_client_secret_arn" {
+  value = aws_secretsmanager_secret.aspire_client.arn
+}
+
+output "aspire_client_secret_name" {
+  value = aws_secretsmanager_secret.aspire_client.name
+}

@@ -22,7 +22,7 @@ jobs:
           cache: pip
       - run: pip install -e ".[dev]"
       - name: Lint (ingestion code)
-        run: ruff check src/dkc_finance_mart/pipeline src/dkc_finance_mart/connectors/qbo/lease.py pipeline/glue tests/pipeline
+        run: ruff check src/dkc_finance_mart/pipeline src/dkc_finance_mart/connectors/qbo/lease.py src/dkc_finance_mart/connectors/aspire pipeline/qbo/glue pipeline/aspire/glue tests/pipeline
       - name: Tests
         run: pytest -q
       - name: Build wheel
@@ -40,7 +40,7 @@ jobs:
         with:
           terraform_version: ${{ env.TF_VERSION }}
       - name: fmt
-        run: terraform fmt -check -recursive pipeline/infra/terraform
+        run: terraform fmt -check -recursive pipeline
       - name: validate
         run: |
           for d in bootstrap shared envs/dev envs/prod; do

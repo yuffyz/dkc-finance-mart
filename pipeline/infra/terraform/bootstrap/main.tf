@@ -218,8 +218,11 @@ data "aws_iam_policy_document" "deploy" {
     resources = [
       "arn:aws:glue:${var.region}:${var.account_id}:catalog",
       "arn:aws:glue:${var.region}:${var.account_id}:job/qbo-*-${each.key}",
+      "arn:aws:glue:${var.region}:${var.account_id}:job/aspire-*-${each.key}",
       "arn:aws:glue:${var.region}:${var.account_id}:database/${each.value.db_prefix}qbo_*",
       "arn:aws:glue:${var.region}:${var.account_id}:table/${each.value.db_prefix}qbo_*/*",
+      "arn:aws:glue:${var.region}:${var.account_id}:database/${each.value.db_prefix}aspire_*",
+      "arn:aws:glue:${var.region}:${var.account_id}:table/${each.value.db_prefix}aspire_*/*",
     ]
   }
   statement {
@@ -229,12 +232,15 @@ data "aws_iam_policy_document" "deploy" {
       "iam:UntagRole", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy",
       "iam:DetachRolePolicy", "iam:PassRole",
     ]
-    resources = ["arn:aws:iam::${var.account_id}:role/qbo-*-${each.key}"]
+    resources = ["arn:aws:iam::${var.account_id}:role/qbo-*-${each.key}", "arn:aws:iam::${var.account_id}:role/aspire-*-${each.key}"]
   }
   statement {
-    sid       = "StateTable"
-    actions   = ["dynamodb:*"]
-    resources = ["arn:aws:dynamodb:${var.region}:${var.account_id}:table/qbo-ingest-state-${each.key}"]
+    sid     = "StateTable"
+    actions = ["dynamodb:*"]
+    resources = [
+      "arn:aws:dynamodb:${var.region}:${var.account_id}:table/qbo-ingest-state-${each.key}",
+      "arn:aws:dynamodb:${var.region}:${var.account_id}:table/aspire-ingest-state-${each.key}",
+    ]
   }
   statement {
     sid     = "Orchestration"
@@ -244,6 +250,10 @@ data "aws_iam_policy_document" "deploy" {
       "arn:aws:states:${var.region}:${var.account_id}:execution:qbo-*-${each.key}:*",
       "arn:aws:scheduler:${var.region}:${var.account_id}:schedule/default/qbo-*-${each.key}",
       "arn:aws:sns:${var.region}:${var.account_id}:qbo-ingest-alerts-${each.key}",
+      "arn:aws:states:${var.region}:${var.account_id}:stateMachine:aspire-*-${each.key}",
+      "arn:aws:states:${var.region}:${var.account_id}:execution:aspire-*-${each.key}:*",
+      "arn:aws:scheduler:${var.region}:${var.account_id}:schedule/default/aspire-*-${each.key}",
+      "arn:aws:sns:${var.region}:${var.account_id}:aspire-ingest-alerts-${each.key}",
       "arn:aws:athena:${var.region}:${var.account_id}:workgroup/dkc-finance-${each.key}",
     ]
   }
@@ -257,6 +267,8 @@ data "aws_iam_policy_document" "deploy" {
     resources = [
       "arn:aws:logs:${var.region}:${var.account_id}:log-group:/aws/vendedlogs/states/qbo-*-${each.key}*",
       "arn:aws:cloudwatch:${var.region}:${var.account_id}:alarm:qbo-*-${each.key}",
+      "arn:aws:logs:${var.region}:${var.account_id}:log-group:/aws/vendedlogs/states/aspire-*-${each.key}*",
+      "arn:aws:cloudwatch:${var.region}:${var.account_id}:alarm:aspire-*-${each.key}",
     ]
   }
 }

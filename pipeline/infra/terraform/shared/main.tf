@@ -3,6 +3,7 @@
 #   qbo/dkc/refresh_token   the ONE production refresh token. Dev, prod and the
 #                           laptop CLI all read and write it. Never copied.
 #   qbo/dkc/client          {"client_id": "...", "client_secret": "..."}
+#   aspire/dkc/client       {"client_id": "...", "secret": "..."}  Aspire API keys (dev and prod)
 #   qbo-api-lease           one holder of the token at a time
 #   dkc-artifacts-<acct>    wheels, Glue scripts and config, keyed by git SHA
 #
@@ -39,6 +40,12 @@ resource "aws_secretsmanager_secret" "refresh_token" {
 resource "aws_secretsmanager_secret" "client" {
   name                    = "qbo/dkc/client"
   description             = "Intuit Production app keys as JSON: {\"client_id\": ..., \"client_secret\": ...}"
+  recovery_window_in_days = 7
+}
+
+resource "aws_secretsmanager_secret" "aspire_client" {
+  name                    = "aspire/dkc/client"
+  description             = "Aspire Cloud API keys as JSON: {\"client_id\": ..., \"secret\": ...}. Read by the aspire-extract jobs."
   recovery_window_in_days = 7
 }
 

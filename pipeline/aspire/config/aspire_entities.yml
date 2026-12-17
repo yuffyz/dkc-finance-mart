@@ -1,0 +1,78 @@
+# Aspire entity registry for the Glue ingestion pipeline.
+#
+# Keys are Aspire Cloud API collection names (GET /<name>, OData).
+#
+# table          silver table name in aspire_silver
+# key            primary key field (integer)
+# mode           incremental  filter on `updated` since the watermark; first run backfills
+#                full         reloaded completely every run (no change timestamp)
+# updated        change-timestamp field for incremental mode (UTC). Names differ by
+#                collection, and WorkTicketTimes.LastModifiedDateTime is date-only,
+#                which is why watermarks start at midnight the day before.
+# children       nested arrays written to their own table: {Field: child_table}.
+#                Child rows carry _parent_id and are replaced per changed parent.
+# drop_fields    removed in the extract job, never written anywhere
+# enabled        false = registered but skipped
+#
+# Deletes: Aspire has no change feed. Every run snapshots the live keys of each
+# incremental collection ($select=<key>), so the merge soft-deletes rows that
+# disappeared and the quality gate fails if a live key is missing from silver.
+#
+# Row counts from the 2026-12-16 probe.
+
+entities:
+  # -- jobs and revenue -------------------------------------------------------
+  Opportunities:        {table: opportunity,         key: OpportunityID,        mode: incremental, updated: ModifiedDate,
+                         children: {OpportunityRevisions: opportunity_revision, OpportunityBillings: opportunity_billing}}  #  10,940
+  OpportunityServices:  {table: opportunity_service, key: OpportunityServiceID, mode: incremental, updated: LastModifiedDateTime}  #  23,367
+  WorkTickets:          {table: work_ticket,         key: WorkTicketID,         mode: incremental, updated: LastModifiedDateTime,
+                         children: {WorkTicketRevenues: work_ticket_revenue}}                                                #  29,921
+  WorkTicketTimes:      {table: work_ticket_time,    key: WorkTicketTimeID,     mode: incremental, updated: LastModifiedDateTime,
+                         drop_fields: [GEOLocationStartLatitude, GEOLocationStartLongitude, GEOLocationEndLatitude, GEOLocationEndLongitude]}  # 158,470
+  WorkTicketVisits:     {table: work_ticket_visit,   key: WorkTicketVisitID,    mode: full}   #  25,365
+  WorkTicketItems:      {table: work_ticket_item,    key: WorkTicketItemID,     mode: full}   #  47,280 (CreatedDateTime only)
+  RevenueVariances:     {table: revenue_variance,    key: RevenueVarianceID,    mode: full}   #     170
+
+  # -- billing and cash -------------------------------------------------------
+  Invoices:             {table: invoice,             key: InvoiceID,            mode: incremental, updated: LastModifiedDateTime,
+                         children: {InvoiceOpportunities: invoice_opportunity}}                                              #  10,999
+  InvoiceRevenues:      {table: invoice_revenue,     key: InvoiceRevenueID,     mode: full}   #  13,684
+  Payments:             {table: payment,             key: PaymentID,            mode: incremental, updated: LastModifiedDateTime,
+                         children: {PaymentAllocations: payment_allocation}}                                                 #   8,123
+  BankDeposits:         {table: bank_deposit,        key: BankDepositID,        mode: full}   #   1,587
+
+  # -- purchasing -------------------------------------------------------------
+  Receipts:             {table: receipt,             key: ReceiptID,            mode: incremental, updated: LastModifiedDateTime,
+                         children: {ReceiptItems: receipt_item, ReceiptExtraCosts: receipt_extra_cost}}                      #   2,716
+  ItemAllocations:      {table: item_allocation,     key: ItemAllocationID,     mode: incremental, updated: LastModifiedDateTime}  #  28,370
+  Vendors:              {table: vendor,              key: VendorID,             mode: incremental, updated: LastModifiedDateTime}  #   2,458
+  CatalogItems:         {table: catalog_item,        key: CatalogItemID,        mode: incremental, updated: LastUpdatedDateTime}   #  54,910
+
+  # -- customers and properties ----------------------------------------------
+  # Full, with contacts as a child table: the PropertyContacts endpoint pages
+  # unreliably (keyset skipped 2,327 of 3,504 links; $skip repeated 549 rows), while
+  # the nested Properties.PropertyContacts array matched the true set exactly. A full
+  # reload keeps links current even when editing one does not touch Property.ModifiedDate.
+  Properties:           {table: property,            key: PropertyID,           mode: full,
+                         children: {PropertyContacts: property_contact}}                                                      #   4,135 (3,504 links)
+  Companies:            {table: company,             key: CompanyID,            mode: incremental, updated: ModifiedDateTime}      #     551
+  Contacts:             {table: contact,             key: ContactID,            mode: incremental, updated: ModifiedDate,
+                         drop_fields: [EmployeePin, HRNotes, HomeAddress, HomePhone, ContactSignature]}                      #   5,527
+  Activities:           {table: activity,            key: ActivityID,           mode: incremental, updated: ModifiedDate}          #  30,308
+
+  # -- labor and equipment ----------------------------------------------------
+  ClockTimes:           {table: clock_time,          key: ClockTimeID,          mode: full,
+                         drop_fields: [GEOLocationStartLatitude, GEOLocationStartLongitude, GEOLocationEndLatitude, GEOLocationEndLongitude]}  # 37,581
+  Equipments:           {table: equipment,           key: EquipmentID,          mode: incremental, updated: LastModifiedDateTime}  #      53
+  Routes:               {table: route,               key: RouteID,              mode: full}   #      87
+  PayCodes:             {table: pay_code,            key: PayCodeID,            mode: full}   #       8
+
+  # -- reference data ----------------------------------------------------------
+  Branches:             {table: branch,              key: BranchID,             mode: full}
+  Divisions:            {table: division,            key: DivisionID,           mode: full}
+  Services:             {table: service,             key: ServiceID,            mode: full}
+  Users:                {table: aspire_user,         key: UserID,               mode: full}
+  OpportunityStatuses:  {table: opportunity_status,  key: OpportunityStatusID,  mode: full}
+  JobStatuses:          {table: job_status,          key: JobStatusID,          mode: full}
+  PaymentTerms:         {table: payment_terms,       key: PaymentTermsID,       mode: full}
+  Tags:                 {table: tag,                 key: TagID,                mode: full}

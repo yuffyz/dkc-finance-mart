@@ -23,7 +23,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from ..pipeline.gold import REGION, Env, run_query
+from ..pipeline.qbo.gold import REGION, Env, run_query
 
 # Sheet order. gl_detail (all history, ~420k rows) is left out: it does not fit a
 # worksheet comfortably; ask for it explicitly if needed (Excel's limit is 1,048,576).

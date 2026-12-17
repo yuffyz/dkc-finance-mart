@@ -1,4 +1,4 @@
-"""Glue-side plumbing shared by the three jobs: secrets, Spark conf, manifest IO."""
+"""Glue-side plumbing shared by the QBO and Aspire jobs: secrets, Spark conf, manifest IO."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import sys
 
 log = logging.getLogger(__name__)
 
-MANIFEST_PREFIX = "bronze/qbo/_manifests"
+MANIFEST_PREFIX = "bronze/qbo/_manifests"   # QBO; Aspire passes its own prefix
 
 
 def setup_logging() -> None:
@@ -21,20 +21,24 @@ def setup_logging() -> None:
     )
 
 
-def export_qbo_client_credentials(secret_id: str, client=None) -> None:
-    """Secret `qbo/dkc/client` -> QBO_CLIENT_ID / QBO_CLIENT_SECRET.
+def export_secret_env(secret_id: str, mapping: dict[str, str], client=None) -> None:
+    """Copy fields of a JSON secret into environment variables: {json key: env var}.
 
-    The secret is JSON: {"client_id": "...", "client_secret": "..."}. Exporting
-    to the environment keeps config.py and TokenManager unchanged.
+    The connectors read credentials from the environment, so exporting keeps
+    them unchanged between the laptop (Keychain exports) and Glue.
     """
     if client is None:
         import boto3
 
         client = boto3.client("secretsmanager")
-    raw = client.get_secret_value(SecretId=secret_id)["SecretString"]
-    data = json.loads(raw)
-    os.environ["QBO_CLIENT_ID"] = data["client_id"]
-    os.environ["QBO_CLIENT_SECRET"] = data["client_secret"]
+    data = json.loads(client.get_secret_value(SecretId=secret_id)["SecretString"])
+    for key, env_var in mapping.items():
+        os.environ[env_var] = data[key]
+
+
+def export_qbo_client_credentials(secret_id: str, client=None) -> None:
+    """Secret `qbo/dkc/client` {"client_id", "client_secret"} -> QBO_CLIENT_ID / QBO_CLIENT_SECRET."""
+    export_secret_env(secret_id, {"client_id": "QBO_CLIENT_ID", "client_secret": "QBO_CLIENT_SECRET"}, client)
 
 
 def iceberg_conf(warehouse: str) -> dict[str, str]:
@@ -99,8 +103,8 @@ def download_s3_uri(uri: str, directory: str = "/tmp/dkc-config", client=None) -
     return local
 
 
-def read_manifest(bucket: str, run_id: str, client=None) -> dict:
-    return read_json_s3(bucket, f"{MANIFEST_PREFIX}/{run_id}.json", client)
+def read_manifest(bucket: str, run_id: str, client=None, prefix: str = MANIFEST_PREFIX) -> dict:
+    return read_json_s3(bucket, f"{prefix}/{run_id}.json", client)
 
 
 def manifest_entry(manifest: dict, entity: str) -> dict:

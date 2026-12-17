@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aspire Iceberg Ingestion</title>
+<meta name="description" content="Design and plan for ingesting the Aspire Cloud API into AWS as Iceberg tables with Glue, Step Functions, Terraform and GitHub Actions, alongside the QBO pipeline.">
+<style>
+:root {
+  --bg: #fbfaf8;
+  --surface: #ffffff;
+  --surface-2: #f3f1ed;
+  --text: #1d1c1a;
+  --muted: #615e58;
+  --border: #e2ded6;
+  --accent: #1f5f8b;
+  --accent-soft: #e4eef5;
+  --warn: #8a4b0f;
+  --warn-soft: #fbefe1;
+  --ok: #2c6b3f;
+  --ok-soft: #e5f2e8;
+  --code-bg: #f1eee8;
+  --diagram-box: #ffffff;
+  --diagram-group: #f3f1ed;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161514;
+    --surface: #1e1d1b;
+    --surface-2: #262522;
+    --text: #ebe8e2;
+    --muted: #a39f97;
+    --border: #3a3834;
+    --accent: #7db5dc;
+    --accent-soft: #1c2c38;
+    --warn: #f0b47a;
+    --warn-soft: #382817;
+    --ok: #8fcf9f;
+    --ok-soft: #1b3022;
+    --code-bg: #2a2926;
+    --diagram-box: #22211f;
+    --diagram-group: #1b1a18;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #161514;
+  --surface: #1e1d1b;
+  --surface-2: #262522;
+  --text: #ebe8e2;
+  --muted: #a39f97;
+  --border: #3a3834;
+  --accent: #7db5dc;
+  --accent-soft: #1c2c38;
+  --warn: #f0b47a;
+  --warn-soft: #382817;
+  --ok: #8fcf9f;
+  --ok-soft: #1b3022;
+  --code-bg: #2a2926;
+  --diagram-box: #22211f;
+  --diagram-group: #1b1a18;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.86em; }
+code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 4px; overflow-wrap: anywhere; }
+pre { background: var(--code-bg); padding: 14px 16px; border-radius: 8px; overflow-x: auto; line-height: 1.5; }
+pre code { background: none; padding: 0; font-size: 1em; overflow-wrap: normal; }
+a { color: var(--accent); }
+strong { font-weight: 650; }
+
+.layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 48px;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 40px 32px 80px;
+}
+nav.toc {
+  position: sticky; top: 24px; align-self: start;
+  font-size: 0.875rem;
+}
+nav.toc p { margin: 0 0 8px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.75rem; }
+nav.toc ol { list-style: none; margin: 0; padding: 0; }
+nav.toc li a { display: block; padding: 4px 0 4px 10px; color: var(--muted); text-decoration: none; border-left: 2px solid var(--border); }
+nav.toc li a:hover { color: var(--text); border-left-color: var(--accent); }
+
+main { max-width: 860px; }
+header.doc h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 12px; letter-spacing: -0.01em; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
+.pill { font-size: 0.8rem; padding: 2px 10px; border-radius: 999px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
+.pill.built { background: var(--ok-soft); color: var(--ok); border-color: transparent; font-weight: 600; }
+.pill.status { background: var(--warn-soft); color: var(--warn); border-color: transparent; font-weight: 600; }
+
+h2 { font-size: 1.4rem; margin: 56px 0 12px; padding-top: 8px; border-top: 1px solid var(--border); padding-top: 32px; }
+h2 .num { color: var(--muted); font-weight: 500; margin-right: 6px; }
+h3 { font-size: 1.08rem; margin: 32px 0 8px; }
+p, ul, ol { margin: 0 0 14px; }
+li { margin-bottom: 4px; }
+
+.callout { border-radius: 10px; padding: 16px 20px; margin: 16px 0 20px; border: 1px solid var(--border); background: var(--surface); }
+.callout h4 { margin: 0 0 8px; font-size: 0.95rem; }
+.callout ul { margin-bottom: 0; }
+.callout.decisions { background: var(--accent-soft); border-color: transparent; }
+.callout.risk { background: var(--warn-soft); border-color: transparent; }
+.callout.risk h4 { color: var(--warn); }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 20px 0; }
+.stat { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.stat .v { font-size: 1.5rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.stat .l { font-size: 0.82rem; color: var(--muted); }
+
+.table-wrap { overflow-x: auto; margin: 12px 0 20px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--surface-2); font-weight: 600; font-size: 0.82rem; color: var(--muted); white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+th.n { text-align: right; }
+tr.muted td { color: var(--muted); }
+tr.total td { font-weight: 650; background: var(--surface-2); }
+
+.decision { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; margin: 12px 0; }
+.decision h4 { margin: 0 0 6px; font-size: 1rem; }
+.decision p:last-child, .decision ol:last-child { margin-bottom: 0; }
+
+figure.diagram { margin: 16px 0 24px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; overflow-x: auto; }
+figure.diagram svg { display: block; width: 100%; min-width: 640px; height: auto; }
+figure.diagram figcaption { font-size: 0.85rem; color: var(--muted); margin-top: 8px; }
+.d-box { fill: var(--diagram-box); stroke: var(--border); stroke-width: 1.2; }
+.d-group { fill: var(--diagram-group); stroke: var(--border); stroke-width: 1.2; stroke-dasharray: 4 4; }
+.d-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.2; }
+.d-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.2; }
+.d-t { fill: var(--text); font-size: 13px; font-weight: 600; }
+.d-s { fill: var(--muted); font-size: 11px; }
+.d-g { fill: var(--muted); font-size: 11px; font-weight: 650; letter-spacing: 0.06em; }
+.d-line { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+.d-dash { stroke: var(--warn); stroke-width: 1.4; fill: none; stroke-dasharray: 5 4; }
+.d-head { fill: var(--muted); }
+
+.phases { counter-reset: none; display: grid; gap: 12px; margin: 16px 0; }
+.phase { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; }
+.phase .badge { width: 40px; height: 40px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; font-weight: 700; }
+.phase.core .badge { background: var(--accent); color: var(--surface); }
+.phase h4 { margin: 0 0 6px; font-size: 1rem; }
+.phase p { margin: 0 0 6px; font-size: 0.92rem; }
+.phase .done { color: var(--ok); font-size: 0.88rem; }
+.phase .done::before { content: "Done when: "; font-weight: 650; }
+
+ol.questions > li { margin-bottom: 10px; }
+footer { margin-top: 64px; font-size: 0.82rem; color: var(--muted); }
+
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; gap: 0; padding: 24px 16px 64px; }
+  nav.toc { position: static; margin-bottom: 24px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+  nav.toc ol { columns: 2; column-gap: 16px; }
+  header.doc h1 { font-size: 1.6rem; }
+  .phase { grid-template-columns: 1fr; gap: 8px; }
+}
+</style>
+</head>
+<body>
+<div class="layout">
+
+<nav class="toc" aria-label="Contents">
+  <p>Contents</p>
+  <ol>
+    <li><a href="#probe">1. What is in Aspire</a></li>
+    <li><a href="#architecture">2. Architecture</a></li>
+    <li><a href="#incremental">3. Incremental strategy</a></li>
+    <li><a href="#tables">4. Table design</a></li>
+    <li><a href="#quality">5. Data quality</a></li>
+    <li><a href="#layout">6. Repo layout</a></li>
+    <li><a href="#terraform">7. Terraform</a></li>
+    <li><a href="#cicd">8. CI/CD</a></li>
+    <li><a href="#cost">9. Cost</a></li>
+    <li><a href="#plan">10. Plan</a></li>
+    <li><a href="#questions">11. Open questions</a></li>
+  </ol>
+</nav>
+
+<main>
+<header class="doc">
+  <h1>Aspire → AWS Iceberg ingestion: design and plan</h1>
+  <div class="meta">
+    <span class="pill built">Built, not deployed</span>
+    <span class="pill">2026-12-16</span>
+    <span class="pill"><code>cloud-api.youraspire.com</code></span>
+    <span class="pill">dkc-finance-mart</span>
+  </div>
+</header>
+
+<p><strong>Goal:</strong> land every Aspire collection DKC uses in AWS as Apache Iceberg tables, next to the QuickBooks Online tables, so that Aspire and QBO can be compared in one query engine. It runs on the same pattern as the <a href="qbo-ingestion-glue-iceberg.html">QBO pipeline</a>: a Glue extract job writes raw JSON to S3 bronze, Glue merges it into Iceberg silver, a quality gate decides whether the run's watermarks are committed, and Step Functions with EventBridge Scheduler runs it daily. GitHub Actions deploys it with Terraform.</p>
+
+<div class="callout decisions">
+  <h4>Decisions (2026-12-16)</h4>
+  <ul>
+    <li><strong>Same account, region, lake bucket, artifact build, Athena workgroup and deploy workflow as QBO.</strong> Everything else is Aspire's own: databases <code>aspire_bronze</code> / <code>aspire_silver</code>, state table, Glue role, jobs, state machine, alerts.</li>
+    <li><strong>No API lease.</strong> Aspire issues client-credential tokens on request; there is no rotating refresh token to protect, so Aspire runs never wait on QBO and vice versa.</li>
+    <li><strong>Columns come from the data</strong>, not a hand-written spec per collection (<a href="#tables">§4</a>). Aspire collections are wide (Opportunities has 125 columns) and gain fields over time.</li>
+    <li><strong>Deletes by key snapshot</strong> on every run (<a href="#incremental">§3</a>). Aspire has no change feed.</li>
+  </ul>
+</div>
+
+<!-- 1 -->
+<h2 id="probe"><span class="num">1.</span>What is in Aspire: probe results</h2>
+<p>On 2026-12-16 a read-only probe listed the fields of every collection the API serves, and counted rows by paging through each collection's key. The same day a full extract dry run read everything to a local folder.</p>
+
+<div class="stats">
+  <div class="stat"><div class="v">~540k</div><div class="l">records across 31 collections</div></div>
+  <div class="stat"><div class="v">47 min</div><div class="l">full extract (dry run)</div></div>
+  <div class="stat"><div class="v">1,000</div><div class="l">max rows per request (<code>$top</code>)</div></div>
+  <div class="stat"><div class="v">125</div><div class="l">columns in the widest table</div></div>
+</div>
+
+<div class="table-wrap"><table>
+  <thead><tr><th>Collection</th><th class="n">Rows</th><th>Change stamp</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td>WorkTicketTimes</td><td class="n">158,470</td><td><code>LastModifiedDateTime</code></td><td>Labor time and cost. <strong>Stamp is date-only</strong> (<code>…T00:00:00Z</code>). Crew GPS dropped</td></tr>
+    <tr><td>CatalogItems</td><td class="n">54,910</td><td><code>LastUpdatedDateTime</code></td><td></td></tr>
+    <tr><td>WorkTicketItems</td><td class="n">47,280</td><td>none (created only)</td><td>Full reload</td></tr>
+    <tr><td>ClockTimes</td><td class="n">37,581</td><td>none</td><td>Full reload. Crew GPS dropped</td></tr>
+    <tr><td>Activities</td><td class="n">30,308</td><td><code>ModifiedDate</code></td><td></td></tr>
+    <tr><td>WorkTickets</td><td class="n">29,921</td><td><code>LastModifiedDateTime</code></td><td>Nested <code>WorkTicketRevenues</code> (23,642)</td></tr>
+    <tr><td>ItemAllocations</td><td class="n">28,370</td><td><code>LastModifiedDateTime</code></td><td></td></tr>
+    <tr><td>WorkTicketVisits</td><td class="n">25,365</td><td>none</td><td>Full reload</td></tr>
+    <tr><td>OpportunityServices</td><td class="n">23,367</td><td><code>LastModifiedDateTime</code></td><td>106 columns; slowest to page (read timeouts, retried)</td></tr>
+    <tr><td>InvoiceRevenues</td><td class="n">13,684</td><td>none</td><td>Full reload</td></tr>
+    <tr><td>Invoices</td><td class="n">10,999</td><td><code>LastModifiedDateTime</code></td><td>Nested <code>InvoiceOpportunities</code> (13,602)</td></tr>
+    <tr><td>Opportunities</td><td class="n">10,940</td><td><code>ModifiedDate</code></td><td>Nested revisions (270) and billings (10,415). <strong>Proposal text embeds images</strong> (below)</td></tr>
+    <tr><td>Payments</td><td class="n">8,123</td><td><code>LastModifiedDateTime</code></td><td>Nested <code>PaymentAllocations</code> (10,918)</td></tr>
+    <tr><td>Contacts</td><td class="n">5,527</td><td><code>ModifiedDate</code></td><td>Employees and customers. HR fields dropped</td></tr>
+    <tr><td>Properties</td><td class="n">4,135</td><td><code>ModifiedDate</code></td><td>Nested <code>PropertyContacts</code> (3,504). Full reload (below)</td></tr>
+    <tr><td>Receipts</td><td class="n">2,716</td><td><code>LastModifiedDateTime</code></td><td>Nested items (4,178) and extra costs (2,047)</td></tr>
+    <tr><td>Vendors</td><td class="n">2,458</td><td><code>LastModifiedDateTime</code></td><td><code>AccountingVendorID</code> = QBO <code>Vendor.Id</code></td></tr>
+    <tr><td>BankDeposits</td><td class="n">1,587</td><td>none</td><td>What Aspire sends to QBO as a Deposit</td></tr>
+    <tr><td>Companies</td><td class="n">551</td><td><code>ModifiedDateTime</code></td><td></td></tr>
+    <tr><td>RevenueVariances</td><td class="n">170</td><td>none</td><td>The earned-vs-invoiced detail behind QBO's Over/Under Aspire</td></tr>
+    <tr><td>Users, Services, Routes, Tags, Equipments, Divisions, OpportunityStatuses, PayCodes, PaymentTerms, JobStatuses, Branches</td><td class="n">1–254 each</td><td>mixed</td><td>Reference data</td></tr>
+    <tr class="muted"><td>Regions</td><td class="n">0</td><td></td><td>Not registered</td></tr>
+  </tbody>
+</table></div>
+
+<p>Confirmed on the live API:</p>
+<ul>
+  <li>OData <code>$filter</code>, <code>$orderby</code>, <code>$select</code> and <code>$top</code> work. <strong><code>$count</code> is rejected</strong>, and <code>$top</code> above 1,000 returns 400. There is no cheap row count to tie against, which shapes the quality gate (<a href="#quality">§5</a>).</li>
+  <li>Change stamps are UTC (<code>Z</code>), but their names differ by collection, and <code>WorkTicketTimes.LastModifiedDateTime</code> carries no time of day.</li>
+  <li>Several collections nest arrays (invoice lines, payment allocations, receipt items). Some also exist as their own endpoint; some do not.</li>
+</ul>
+
+<div class="callout risk">
+  <h4>Found by the dry run</h4>
+  <ul>
+    <li><strong>The <code>PropertyContacts</code> endpoint cannot be paged reliably.</strong> Keyset paging returned 1,177 links; <code>$skip</code> paging returned 4,053 rows of which 549 were exact repeats; <code>$top=1000</code> returned 1,060 rows spread across the whole key range. The <code>PropertyContacts</code> array nested in each Property matched the true set of 3,504 links exactly, so that is the source.</li>
+    <li><strong>Inline images.</strong> 69 opportunity proposals carry pasted base64 images in <code>ProposalDescription2</code>, up to 18 MB each and 70% of the collection's bytes (181 MB raw). The extract replaces them with <code>data:image/omitted</code> and keeps the text (47 MB).</li>
+    <li><strong>Read timeouts.</strong> OpportunityServices pages timed out at 90 s several times; the client's retry with backoff carried the run through.</li>
+  </ul>
+</div>
+
+<!-- 2 -->
+<h2 id="architecture"><span class="num">2.</span>Architecture</h2>
+
+<figure class="diagram">
+<svg viewBox="0 0 960 420" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">Aspire pipeline architecture</title>
+  <desc id="arch-desc">EventBridge Scheduler starts the aspire-ingest state machine. The extract job is the only caller of the Aspire API: it snapshots live keys, reads changes and writes raw JSON to S3 bronze. One merge job loads every collection into Iceberg silver, the quality job checks the result, and only then are watermarks committed. Athena reads aspire_silver next to the QBO databases. Failures go to SNS.</desc>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="d-head"/>
+    </marker>
+  </defs>
+
+  <rect x="20" y="40" width="160" height="56" rx="8" class="d-box"/>
+  <text x="100" y="64" text-anchor="middle" class="d-t">Aspire Cloud API</text>
+  <text x="100" y="82" text-anchor="middle" class="d-s">OData, ≤1,000 rows/request</text>
+
+  <rect x="20" y="120" width="160" height="72" rx="8" class="d-box"/>
+  <text x="100" y="144" text-anchor="middle" class="d-t">aspire/dkc/client</text>
+  <text x="100" y="162" text-anchor="middle" class="d-s">Secrets Manager</text>
+  <text x="100" y="178" text-anchor="middle" class="d-s">client id + secret</text>
+
+  <rect x="20" y="236" width="160" height="72" rx="8" class="d-box"/>
+  <text x="100" y="260" text-anchor="middle" class="d-t">EventBridge</text>
+  <text x="100" y="278" text-anchor="middle" class="d-s">Scheduler, America/New_York</text>
+  <text x="100" y="294" text-anchor="middle" class="d-s">daily 05:30 · Sun + maintenance</text>
+
+  <rect x="214" y="20" width="392" height="320" rx="12" class="d-group"/>
+  <text x="232" y="44" class="d-g">STEP FUNCTIONS · aspire-ingest-&lt;env&gt;</text>
+
+  <rect x="232" y="60" width="356" height="52" rx="8" class="d-accent"/>
+  <text x="248" y="82" class="d-t">1 · Extract</text>
+  <text x="248" y="100" class="d-s">Glue aspire_extract · key snapshot, then changes</text>
+
+  <rect x="232" y="128" width="356" height="52" rx="8" class="d-box"/>
+  <text x="248" y="150" class="d-t">2 · Merge (one run, every collection)</text>
+  <text x="248" y="168" class="d-s">Glue aspire_merge · MERGE / overwrite + child tables</text>
+
+  <rect x="232" y="196" width="356" height="52" rx="8" class="d-box"/>
+  <text x="248" y="218" class="d-t">3 · Quality</text>
+  <text x="248" y="236" class="d-s">Glue aspire_quality · live keys present, counts, unique keys</text>
+
+  <rect x="232" y="264" width="356" height="52" rx="8" class="d-box"/>
+  <text x="248" y="286" class="d-t">4 · Commit watermarks</text>
+  <text x="248" y="304" class="d-s">aspire-ingest-state-&lt;env&gt;, only if quality passes</text>
+
+  <rect x="232" y="360" width="200" height="44" rx="8" class="d-warn"/>
+  <text x="332" y="380" text-anchor="middle" class="d-t">SNS alerts</text>
+  <text x="332" y="396" text-anchor="middle" class="d-s">Catch on any failure</text>
+
+  <rect x="630" y="20" width="176" height="180" rx="12" class="d-group"/>
+  <text x="646" y="44" class="d-g">dkc-lake-&lt;env&gt; (shared)</text>
+
+  <rect x="644" y="60" width="150" height="52" rx="8" class="d-box"/>
+  <text x="719" y="82" text-anchor="middle" class="d-t">Bronze</text>
+  <text x="719" y="100" text-anchor="middle" class="d-s">bronze/aspire/ JSONL</text>
+
+  <rect x="644" y="128" width="150" height="52" rx="8" class="d-box"/>
+  <text x="719" y="150" text-anchor="middle" class="d-t">Silver</text>
+  <text x="719" y="168" text-anchor="middle" class="d-s">aspire_silver (Iceberg)</text>
+
+  <rect x="820" y="128" width="120" height="52" rx="8" class="d-accent"/>
+  <text x="880" y="150" text-anchor="middle" class="d-t">Athena</text>
+  <text x="880" y="168" text-anchor="middle" class="d-s">dkc-finance-&lt;env&gt;</text>
+
+  <rect x="820" y="214" width="120" height="52" rx="8" class="d-box"/>
+  <text x="880" y="236" text-anchor="middle" class="d-t">qbo_silver / gold</text>
+  <text x="880" y="254" text-anchor="middle" class="d-s">same catalog</text>
+
+  <path d="M180 68 H206 V80 H230" class="d-line" marker-end="url(#ah)"/>
+  <path d="M180 150 H206 V96 H230" class="d-line" marker-end="url(#ah)"/>
+  <path d="M180 272 H212" class="d-line" marker-end="url(#ah)"/>
+  <path d="M410 112 V126" class="d-line" marker-end="url(#ah)"/>
+  <path d="M410 180 V194" class="d-line" marker-end="url(#ah)"/>
+  <path d="M410 248 V262" class="d-line" marker-end="url(#ah)"/>
+  <path d="M588 86 H642" class="d-line" marker-end="url(#ah)"/>
+  <path d="M719 112 V126" class="d-line" marker-end="url(#ah)"/>
+  <path d="M588 154 H642" class="d-line" marker-end="url(#ah)"/>
+  <path d="M794 154 H818" class="d-line" marker-end="url(#ah)"/>
+  <path d="M880 214 V182" class="d-line" marker-end="url(#ah)"/>
+  <path d="M332 340 V358" class="d-dash" marker-end="url(#ah)"/>
+</svg>
+<figcaption>Only the extract step talks to Aspire. Silver is rebuilt from bronze without calling the API again, and Athena reads Aspire and QBO side by side.</figcaption>
+</figure>
+
+<p>Bronze writes to <code>s3://dkc-lake-&lt;env&gt;-…/bronze/aspire/&lt;Collection&gt;/dt=…/run=…/part-*.jsonl.gz</code> plus <code>ids.json.gz</code> (the key snapshot), with a run manifest at <code>bronze/aspire/_manifests/&lt;run_id&gt;.json</code>. Quality reports go to <code>bronze/aspire/_quality/</code>. The QBO bucket lifecycle (bronze expires after 400 days) covers these prefixes too.</p>
+
+<h3>Key decisions</h3>
+
+<div class="decision">
+  <h4>Mirror the QBO pipeline, minus what QBO needed for its token</h4>
+  <p>Extract, merge, quality and commit are the same stages, with the same guarantee: nothing is committed unless quality passes, so a failed run is retried from the same watermarks. What is left out is the QBO-specific machinery: the shared refresh token, the <code>qbo-api-lease</code> table and the <code>/cdc</code> delete feed.</p>
+</div>
+
+<div class="decision">
+  <h4>One merge run for the whole manifest</h4>
+  <p>QBO merges one entity per Glue run, four at a time. Aspire is small (~540k rows; the largest daily batch is the full reloads, ~125k rows) and has 31 collections, so one Spark session loads them all in sequence. A daily run pays one Glue start instead of thirty.</p>
+</div>
+
+<div class="decision">
+  <h4>Shared code moved out of the QBO package</h4>
+  <p>The Glue/Spark plumbing (<code>runtime</code>), Iceberg SQL builders (<code>sql</code>, now with key-column parameters), the S3 sink and DynamoDB state reader (<code>stores</code>) and the value converters (<code>values</code>) are shared. Everything source-specific lives in <code>pipeline/qbo/</code> or <code>pipeline/aspire/</code>, and neither imports the other.</p>
+</div>
+
+<div class="decision">
+  <h4>The Aspire Glue role is fenced to Aspire's prefixes</h4>
+  <p>It can read and write only <code>bronze/aspire/*</code> and the <code>aspire_*</code> warehouse paths and catalog databases, and read only <code>aspire/dkc/client</code>. It cannot touch QBO bronze, QBO tables or the QBO token.</p>
+</div>
+
+<!-- 3 -->
+<h2 id="incremental"><span class="num">3.</span>Incremental strategy</h2>
+<p>Per collection, <code>pipeline/aspire/config/aspire_entities.yml</code> declares the key, the mode and (for incremental) the change-stamp field:</p>
+<pre><code>Invoices:   {table: invoice,  key: InvoiceID,  mode: incremental, updated: LastModifiedDateTime,
+             children: {InvoiceOpportunities: invoice_opportunity}}
+Contacts:   {table: contact,  key: ContactID,  mode: incremental, updated: ModifiedDate,
+             drop_fields: [EmployeePin, HRNotes, HomeAddress, HomePhone, ContactSignature]}
+Properties: {table: property, key: PropertyID, mode: full, children: {PropertyContacts: property_contact}}
+ClockTimes: {table: clock_time, key: ClockTimeID, mode: full}     # no change stamp</code></pre>
+
+<h3>Backfill once, then incremental automatically</h3>
+<p>Schedules always send <code>{"mode":"auto"}</code>. For each collection the extract job reads its row in DynamoDB <code>aspire-ingest-state-&lt;env&gt;</code>:</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>State</th><th>This run does</th><th>After the run passes quality</th></tr></thead>
+  <tbody>
+    <tr><td>no row, or run input <code>mode: full</code></td><td><strong>Backfill</strong>: every record, keyset pages <code>&lt;Key&gt; gt &lt;last&gt;</code></td><td><code>status → incremental</code>, watermark set</td></tr>
+    <tr><td><code>status = incremental</code></td><td><strong>Incremental</strong>: <code>&lt;updated&gt; ge &lt;watermark&gt;</code>, keyset pages</td><td>watermark advanced</td></tr>
+    <tr><td>registry <code>mode: full</code></td><td><strong>Full</strong>: every record, every run</td><td><code>status = full</code></td></tr>
+  </tbody>
+</table></div>
+<p>All reads page on the integer key (<code>$orderby=&lt;Key&gt;</code>, <code>$filter=… and &lt;Key&gt; gt &lt;last&gt;</code>), never by <code>$skip</code>: keys do not change when a record is edited, so a scan stays stable while Aspire users keep working.</p>
+
+<h3>Watermarks: midnight UTC, the day before</h3>
+<p>QBO's watermark is its server clock minus 15 minutes. That would lose data here: an afternoon edit to a work-ticket time is stamped <code>2026-12-16T00:00:00Z</code>, earlier than a watermark of <code>2026-12-16T10:15:00Z</code>, and would never be read. So the watermark committed for a run is midnight UTC of the day before it started. It also absorbs a stamp written as a local date. Each daily run re-reads about a day and a half of changes, and MERGE on the key makes the overlap harmless.</p>
+
+<h3>Deletes: a key snapshot on every run</h3>
+<p>Aspire has no change feed and no tombstones. For every incremental collection the extract job first pages through the live keys only (<code>$select=&lt;Key&gt;</code>, ~380k keys, a few minutes in total) and saves them as <code>ids.json.gz</code>, then reads changes. The order matters:</p>
+<ol>
+  <li>Every key in the snapshot existed before the change read began, so it must be in silver after the merge. A missing one is a real gap, and quality fails.</li>
+  <li>A record created after the snapshot shows up in the change read but not the snapshot. The merge treats every key it just read as live, so it is never mistaken for a delete.</li>
+  <li>Silver rows whose key is in neither are soft-deleted (<code>is_deleted = true</code>, <code>deleted_at</code>), and their child rows are removed.</li>
+</ol>
+<p>Full-mode collections are replaced each run, so their deletes need nothing.</p>
+
+<!-- 4 -->
+<h2 id="tables"><span class="num">4.</span>Table design</h2>
+
+<h3>Conventions</h3>
+<ul>
+  <li>Names: <code>CamelCase</code> → <code>snake_case</code> (<code>InvoiceID</code> → <code>invoice_id</code>, <code>GEOLocationLatitude</code> → <code>geo_location_latitude</code>). Where Aspire spells one field two ways (<code>LastModifiedByUserID</code> / <code>…UserId</code>) the first spelling wins.</li>
+  <li>Iceberg v2, zstd Parquet, copy-on-write, same table properties as QBO (<code>sql.TABLE_PROPERTIES</code>).</li>
+  <li>Timestamps are stored UTC (Aspire sends <code>Z</code>). Date-only fields such as <code>InvoiceDate</code> arrive as midnight timestamps.</li>
+</ul>
+
+<h3>Bronze: one table</h3>
+<p><code>aspire_bronze.raw_entity</code>: <code>entity, id, updated_at, op, payload (JSON), extracted_at, run_id</code>, append-only, partitioned by <code>entity</code> and day. It is the exact extracted record (after <code>drop_fields</code> and image stripping), so silver can be rebuilt without calling Aspire.</p>
+
+<h3>Silver: columns inferred once, then fixed by the table</h3>
+<p>The QBO flattener lists every column by hand. Aspire has ~1,300 fields across 31 collections, so the Aspire flattener derives the columns from the batch and lets the Iceberg table hold the schema:</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Values in the first batch</th><th>Type</th></tr></thead>
+  <tbody>
+    <tr><td>booleans</td><td><code>boolean</code></td></tr>
+    <tr><td>integers in a field named <code>…ID</code> / <code>…Id</code></td><td><code>bigint</code></td></tr>
+    <tr><td>any other numbers</td><td><code>decimal(18,6)</code>. Never <code>bigint</code>: an amount whose first batch happens to be whole dollars would then reject <code>12.50</code></td></tr>
+    <tr><td>ISO date-time strings</td><td><code>timestamp</code></td></tr>
+    <tr><td>objects, arrays not declared as children, mixed values, text</td><td><code>string</code> (JSON for structures)</td></tr>
+    <tr><td>all null</td><td>by name: <code>…ID</code> → bigint, <code>…Date…</code> / <code>…Time</code> → timestamp, <code>Is…</code> / <code>Active</code> → boolean, else string</td></tr>
+  </tbody>
+</table></div>
+<p>After the first load <strong>the table's type always wins</strong>. A field Aspire adds later becomes a new column (<code>ALTER TABLE … ADD COLUMNS</code>), appended after the existing ones, so the column order the merge writes always matches the table. A value that does not fit its column (text in a decimal) is written as null and counted in the merge log, and the record stays whole in <code>_raw</code>. The dry run had <strong>zero</strong> such values across all 31 collections.</p>
+<p>Every header table ends with <code>_raw, _run_id, _extracted_at, is_deleted, deleted_at</code>.</p>
+
+<h3>Silver: child tables</h3>
+<p>Nested arrays declared under <code>children</code> become their own table, one row per element, with <code>_parent_id</code> (the parent's key) first and <code>_run_id, _extracted_at</code> last. Child rows are replaced whenever their parent changes, since an edit can remove lines.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Parent</th><th>Child table</th><th class="n">Rows</th></tr></thead>
+  <tbody>
+    <tr><td><code>opportunity</code></td><td><code>opportunity_revision</code>, <code>opportunity_billing</code></td><td class="n">270, 10,415</td></tr>
+    <tr><td><code>work_ticket</code></td><td><code>work_ticket_revenue</code></td><td class="n">23,642</td></tr>
+    <tr><td><code>invoice</code></td><td><code>invoice_opportunity</code></td><td class="n">13,602</td></tr>
+    <tr><td><code>payment</code></td><td><code>payment_allocation</code></td><td class="n">10,918</td></tr>
+    <tr><td><code>receipt</code></td><td><code>receipt_item</code>, <code>receipt_extra_cost</code></td><td class="n">4,178, 2,047</td></tr>
+    <tr><td><code>property</code></td><td><code>property_contact</code></td><td class="n">3,504</td></tr>
+  </tbody>
+</table></div>
+
+<h3>Never stored</h3>
+<ul>
+  <li><code>drop_fields</code>, removed in the extract job before anything is written: Contacts' <code>EmployeePin</code>, <code>HRNotes</code>, <code>HomeAddress</code>, <code>HomePhone</code>, <code>ContactSignature</code>; the four crew GPS coordinates on <code>ClockTimes</code> and <code>WorkTicketTimes</code>.</li>
+  <li>Base64 images inside any text field, replaced with <code>data:image/omitted</code>.</li>
+</ul>
+<p>Work email, office and mobile phone, labor rates and burdened cost are kept. Gold views built on top should leave contact details out, as the QBO dimension views do.</p>
+
+<!-- 5 -->
+<h2 id="quality"><span class="num">5.</span>Data quality</h2>
+<p>The gate runs after the merge. Any error fails the execution, so no watermark moves and the next run reads the same window again.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>#</th><th>Check</th><th>Rule</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td><strong>Live keys present</strong></td><td>every key in this run's snapshot is a live silver row (incremental collections). Stands in for QBO's <code>COUNT(*)</code> tie, which Aspire cannot provide</td></tr>
+    <tr><td>2</td><td><strong>Reload count</strong></td><td>full and backfill loads without a snapshot: silver live rows = records extracted</td></tr>
+    <tr><td>3</td><td><strong>Unique keys</strong></td><td>no key appears twice in silver</td></tr>
+    <tr><td>4</td><td><strong>Unconvertible values</strong></td><td>reported per column by the merge (warning, not an error)</td></tr>
+    <tr><td>5</td><td><strong>Freshness</strong></td><td>CloudWatch alarm <code>aspire-ingest-stale-prod</code>: no successful execution in 26 hours</td></tr>
+  </tbody>
+</table></div>
+<p>The weekly Sunday run also compacts data files and expires snapshots older than seven days on every Aspire table, the same housekeeping as QBO.</p>
+
+<!-- 6 -->
+<h2 id="layout"><span class="num">6.</span>Repo layout</h2>
+<p>The reorganization put each source's pipeline under its own folder, with shared pieces kept in one place:</p>
+<pre><code>src/dkc_finance_mart/
+  connectors/aspire/client.py           # auth, 401 re-auth, 429/5xx/timeout retries, keyset paging
+  pipeline/
+    runtime.py, sql.py, stores.py,      # shared with QBO
+    values.py
+    aspire/registry.py                  # loads pipeline/aspire/config/aspire_entities.yml
+    aspire/extract.py                   # plans, key snapshot, change read → JSONL + manifest; local dry run
+    aspire/flatten.py                   # pure: names, type inference, header + child rows
+pipeline/
+  infra/terraform/                      # shared stacks; envs/{dev,prod} call both modules
+  aspire/
+    README.md                           # operations
+    config/aspire_entities.yml          # the registry
+    glue/jobs/aspire_extract.py         # thin entrypoint: secret → env, run_extract
+    glue/jobs/aspire_merge.py           # every collection: create/alter, overwrite or MERGE, children, deletes
+    glue/jobs/aspire_quality.py         # live keys, counts, unique keys; weekly maintenance
+    terraform/                          # the module
+docs/design/aspire-ingestion-glue-iceberg.html   # this document
+tests/pipeline/aspire/                  # registry, flatten, extract (fake client), client paging and retries</code></pre>
+<p>As with QBO, the shape logic is plain Python and tested without Spark or network. The dry run is runnable from a laptop:</p>
+<pre><code>PYTHONPATH=src python -m dkc_finance_mart.pipeline.aspire.extract --out /tmp/aspire --entities Invoices,Divisions</code></pre>
+
+<!-- 7 -->
+<h2 id="terraform"><span class="num">7.</span>Terraform</h2>
+<h3>Shared stack</h3>
+<p>Adds one secret, <code>aspire/dkc/client</code>, JSON <code>{"client_id", "secret"}</code>, shared by dev and prod. As with QBO, Terraform creates the secret but never its value, which is copied in once from the laptop's Keychain exports.</p>
+<h3>Bootstrap</h3>
+<p>The deploy roles <code>gha-qbo-deploy-&lt;env&gt;</code> are scoped by resource name. Their policy gains the <code>aspire-*-&lt;env&gt;</code> patterns for Glue jobs, IAM roles, the state table, state machine, schedules, SNS topic, log group and alarms, plus the <code>aspire_*</code> catalog databases.</p>
+<h3>Module <code>pipeline/aspire/terraform</code></h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>Resource</th><th>Name (prod)</th></tr></thead>
+  <tbody>
+    <tr><td>Glue databases</td><td><code>aspire_bronze</code>, <code>aspire_silver</code> (dev: <code>dev_aspire_*</code>)</td></tr>
+    <tr><td>State table</td><td><code>aspire-ingest-state-prod</code> (PITR on)</td></tr>
+    <tr><td>Glue role + jobs</td><td><code>aspire-glue-prod</code>; <code>aspire-{extract,merge,quality}-prod</code>, Glue 5.0, 2 × G.1X, one run at a time. Extract timeout 5 h for a backfill</td></tr>
+    <tr><td>State machine</td><td><code>aspire-ingest-prod</code>, 6 h timeout</td></tr>
+    <tr><td>Schedules</td><td><code>aspire-daily-prod</code> Mon–Sat 05:30 ET; <code>aspire-weekly-prod</code> Sun 05:30 ET with maintenance (disabled in dev)</td></tr>
+    <tr><td>Alerts</td><td>SNS <code>aspire-ingest-alerts-prod</code>; alarms for timeout and 26 h staleness</td></tr>
+  </tbody>
+</table></div>
+<p>The environment stacks pass the QBO module's lake bucket into the Aspire module. A plan of dev after the reorganization showed zero changes to existing QBO resources.</p>
+
+<!-- 8 -->
+<h2 id="cicd"><span class="num">8.</span>CI/CD</h2>
+<p>No new workflow: <code>ci.yml</code> and <code>deploy.yml</code> lint and test both pipelines, and <code>terraform fmt</code> covers all of <code>pipeline/</code>. The build bundle (wheel, Glue scripts, config) now includes the Aspire jobs and registry under the same immutable <code>qbo/&lt;sha&gt;/</code> artifact path, so a rollback is still a manual run on an older commit.</p>
+<ul>
+  <li><strong>Push to main → dev:</strong> apply, then an Aspire smoke run on <code>Companies</code> (incremental: key snapshot + MERGE) and <code>Divisions</code> (full reload), after the QBO smoke runs.</li>
+  <li><strong>Prod:</strong> the existing manual <code>workflow_dispatch target=prod</code>. The first prod backfill is started by hand afterwards.</li>
+</ul>
+
+<!-- 9 -->
+<h2 id="cost"><span class="num">9.</span>Cost</h2>
+<p>Estimates at Glue's $0.44 per DPU-hour, 2 DPU per job, not yet measured in AWS:</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Item</th><th>Per run</th><th class="n">Per month</th></tr></thead>
+  <tbody>
+    <tr><td>Extract (key snapshots + full reloads + changes)</td><td>~25 min</td><td class="n">~$11</td></tr>
+    <tr><td>Merge (all collections)</td><td>~5 min</td><td class="n">~$2</td></tr>
+    <tr><td>Quality</td><td>~3 min</td><td class="n">~$1.5</td></tr>
+    <tr><td>S3 bronze (daily full reloads, 400-day retention), Iceberg, DynamoDB, Step Functions</td><td></td><td class="n">&lt; $2</td></tr>
+    <tr class="total"><td>Total</td><td></td><td class="n">~$15–20</td></tr>
+    <tr class="muted"><td>One-time backfill</td><td>~50 min extract</td><td class="n">~$1</td></tr>
+  </tbody>
+</table></div>
+<p>The extract runs on the driver only. Most of its time is waiting on Aspire, so a smaller worker type would not shorten it.</p>
+
+<!-- 10 -->
+<h2 id="plan"><span class="num">10.</span>Plan</h2>
+<div class="phases">
+  <div class="phase core"><div class="badge">1</div><div>
+    <h4>Build (done 2026-12-16)</h4>
+    <p>Repo reorganized; client, registry, extract, flatten, Glue jobs, Terraform module, workflows, docs; 378 tests pass. Full dry run against the live API: every collection read, zero unconvertible values.</p>
+    <p class="done">tests, lint, <code>terraform validate</code> and the dry run pass.</p>
+  </div></div>
+  <div class="phase"><div class="badge">2</div><div>
+    <h4>Shared infrastructure</h4>
+    <p>Apply bootstrap (deploy-role scope) and shared (secret) from the laptop with profile <code>dkc</code>; copy the Aspire keys into <code>aspire/dkc/client</code>.</p>
+    <p class="done">a dev plan shows only Aspire additions.</p>
+  </div></div>
+  <div class="phase"><div class="badge">3</div><div>
+    <h4>Dev</h4>
+    <p>Push to main; the workflow applies dev and runs the Aspire smoke run.</p>
+    <p class="done">smoke run succeeds; <code>dev_aspire_silver.company</code> and <code>division</code> are queryable in Athena.</p>
+  </div></div>
+  <div class="phase"><div class="badge">4</div><div>
+    <h4>Prod and first backfill</h4>
+    <p>Manual prod deploy, then <code>{"mode":"auto"}</code> on <code>aspire-ingest-prod</code> (~50 min).</p>
+    <p class="done">quality passes, every collection's state is <code>incremental</code> or <code>full</code>, and the next scheduled run is incremental.</p>
+  </div></div>
+  <div class="phase"><div class="badge">5</div><div>
+    <h4>Gold over Aspire (not started)</h4>
+    <p>Athena views that tie Aspire to QBO: invoices and payments vs AR, receipts vs bills, bank deposits vs QBO deposits, revenue variances vs Over/Under Aspire. Then the <code>analytics/</code> reconciliations can read the lake instead of the live API.</p>
+    <p class="done">each tie-out view returns only real differences.</p>
+  </div></div>
+</div>
+
+<!-- 11 -->
+<h2 id="questions"><span class="num">11.</span>Open questions</h2>
+<ol class="questions">
+  <li><strong>Which contact details to keep.</strong> Work email and phones are stored; home address, home phone, PIN and HR notes are not. Is that the right line, or should emails and phones go too?</li>
+  <li><strong>Aspire API limits.</strong> Aspire publishes no rate limit; the dry run saw read timeouts but no 429s. If the daily run starts hitting limits, the full-reload collections (WorkTicketItems, ClockTimes, WorkTicketVisits, InvoiceRevenues) are the first to move to a weekly cadence.</li>
+  <li><strong>Edits to created-only collections.</strong> WorkTicketItems carry only <code>CreatedDateTime</code>, so they are reloaded in full daily. If Aspire adds a modified stamp, they can go incremental.</li>
+  <li><strong>Which gold views first</strong> (phase 5), and whether the CLI reconciliations should switch to reading the lake.</li>
+</ol>
+
+<footer>dkc-finance-mart · docs/design/aspire-ingestion-glue-iceberg.html</footer>
+</main>
+</div>
+</body>
+</html>

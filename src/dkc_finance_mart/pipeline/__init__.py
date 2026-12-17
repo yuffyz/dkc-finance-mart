@@ -1,8 +1,9 @@
-"""QBO -> S3 bronze -> Iceberg silver ingestion.
+"""Ingestion pipelines: QBO and Aspire -> S3 bronze -> Iceberg silver.
 
-Pure-Python pieces (registry, run-mode decisions, flattening, SQL builders,
-lease, extract) live here so they are testable without Spark or AWS. The Glue
-entrypoints in glue/jobs/ are thin wrappers around them.
+Shared here: runtime (Glue/Spark plumbing), sql (Iceberg SQL builders), stores
+(S3 sink, DynamoDB state), values (converters). Source-specific code lives in
+qbo/ and aspire/. Everything is pure Python and testable without Spark or AWS;
+the Glue entrypoints in pipeline/<source>/glue/jobs/ are thin wrappers.
 
-See docs/design/qbo-ingestion-glue-iceberg.html.
+Design: docs/design/qbo-ingestion-glue-iceberg.html, docs/design/aspire-ingestion-glue-iceberg.html.
 """

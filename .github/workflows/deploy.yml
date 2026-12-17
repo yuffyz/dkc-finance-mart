@@ -13,12 +13,10 @@ on:
     branches: [main]
     paths:
       - "src/**"
-      - "pipeline/glue/**"
-      - "pipeline/config/**"
-      - "pipeline/gold/**"
+      - "pipeline/qbo/**"
+      - "pipeline/aspire/**"
       - "config/accounts.yml"
       - "pipeline/infra/terraform/envs/**"
-      - "pipeline/infra/terraform/modules/**"
       - "pyproject.toml"
       - ".github/workflows/deploy.yml"
   workflow_dispatch:
@@ -52,7 +50,7 @@ jobs:
           python-version: "3.11"
           cache: pip
       - run: pip install -e ".[dev]"
-      - run: ruff check src/dkc_finance_mart/pipeline src/dkc_finance_mart/connectors/qbo/lease.py pipeline/glue tests/pipeline
+      - run: ruff check src/dkc_finance_mart/pipeline src/dkc_finance_mart/connectors/qbo/lease.py src/dkc_finance_mart/connectors/aspire pipeline/qbo/glue pipeline/aspire/glue tests/pipeline
       - run: pytest -q
       - run: python -m build --wheel
       - id: wheel
@@ -61,8 +59,9 @@ jobs:
         run: |
           mkdir -p bundle/dist bundle/glue/jobs bundle/config
           cp dist/*.whl bundle/dist/
-          cp pipeline/glue/jobs/*.py bundle/glue/jobs/
-          cp pipeline/config/qbo_entities.yml pipeline/config/qbo_reports.yml config/accounts.yml bundle/config/
+          cp pipeline/qbo/glue/jobs/*.py pipeline/aspire/glue/jobs/*.py bundle/glue/jobs/
+          cp pipeline/qbo/config/qbo_entities.yml pipeline/qbo/config/qbo_reports.yml \
+             pipeline/aspire/config/aspire_entities.yml config/accounts.yml bundle/config/
       - uses: actions/upload-artifact@v4
         with:
           name: bundle
@@ -101,6 +100,7 @@ jobs:
             -var 'alert_emails=${{ vars.ALERT_EMAILS || '[]' }}'
           echo "SFN_ARN=$(terraform output -raw state_machine_arn)" >> "$GITHUB_ENV"
           echo "REPORTS_SFN_ARN=$(terraform output -raw reports_state_machine_arn)" >> "$GITHUB_ENV"
+          echo "ASPIRE_SFN_ARN=$(terraform output -raw aspire_state_machine_arn)" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -108,13 +108,13 @@ jobs:
         # Dev silver holds only the smoke entities, so views over absent tables are skipped.
         run: |
           pip install --quiet -e . boto3
-          python -m dkc_finance_mart.pipeline.gold --env dev --allow-missing
+          python -m dkc_finance_mart.pipeline.qbo.gold --env dev --allow-missing
       - name: Smoke run (Account, Class)
         # Backfills on a fresh environment, incremental afterwards. Uses the
         # shared production token, so it waits on the API lease if prod is running.
         run: |
           arn=$(aws stepfunctions start-execution --state-machine-arn "$SFN_ARN" \
-            --name "smoke-${GITHUB_SHA::12}-${GITHUB_RUN_ATTEMPT}" \
+            --name "smoke-${GITHUB_SHA::12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --input '{"mode":"auto","entities":["Account","Class"]}' \
             --query executionArn --output text)
           echo "Started $arn"
@@ -134,7 +134,7 @@ jobs:
         # All reports, as of yesterday. Waits on the API lease like the entity run.
         run: |
           arn=$(aws stepfunctions start-execution --state-machine-arn "$REPORTS_SFN_ARN" \
-            --name "smoke-${GITHUB_SHA::12}-${GITHUB_RUN_ATTEMPT}" \
+            --name "smoke-${GITHUB_SHA::12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --input '{"as_of":"yesterday"}' \
             --query executionArn --output text)
           echo "Started $arn"
@@ -144,6 +144,26 @@ jobs:
             sleep 30
           done
           echo "Reports smoke run status: $status"
+          if [ "$status" != "SUCCEEDED" ]; then
+            aws stepfunctions get-execution-history --execution-arn "$arn" --reverse-order --max-items 5 \
+              --query 'events[].[type, executionFailedEventDetails.cause, taskFailedEventDetails.cause]' --output text || true
+            exit 1
+          fi
+
+      - name: Smoke run (Aspire Companies, Divisions)
+        # One incremental collection (key snapshot + MERGE) and one full reload.
+        run: |
+          arn=$(aws stepfunctions start-execution --state-machine-arn "$ASPIRE_SFN_ARN" \
+            --name "smoke-${GITHUB_SHA::12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --input '{"mode":"auto","entities":["Companies","Divisions"]}' \
+            --query executionArn --output text)
+          echo "Started $arn"
+          for i in $(seq 1 120); do
+            status=$(aws stepfunctions describe-execution --execution-arn "$arn" --query status --output text)
+            [ "$status" != "RUNNING" ] && break
+            sleep 30
+          done
+          echo "Aspire smoke run status: $status"
           if [ "$status" != "SUCCEEDED" ]; then
             aws stepfunctions get-execution-history --execution-arn "$arn" --reverse-order --max-items 5 \
               --query 'events[].[type, executionFailedEventDetails.cause, taskFailedEventDetails.cause]' --output text || true
@@ -184,5 +204,5 @@ jobs:
       - name: Gold views (prod)
         run: |
           pip install --quiet -e . boto3
-          python -m dkc_finance_mart.pipeline.gold --env prod
-          python -m dkc_finance_mart.pipeline.gold --env prod --check
+          python -m dkc_finance_mart.pipeline.qbo.gold --env prod
+          python -m dkc_finance_mart.pipeline.qbo.gold --env prod --check

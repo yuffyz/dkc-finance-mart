@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import re
 
-from .flatten import ddl
+
+def ddl(columns: list[tuple[str, str]]) -> str:
+    """Column list for CREATE TABLE and for spark.createDataFrame(schema=...)."""
+    return ", ".join(f"`{c}` {t}" for c, t in columns)
+
 
 CATALOG = "glue_catalog"
 
@@ -83,38 +87,40 @@ def insert_into(target: str, source_view: str, columns: list[tuple[str, str]]) -
     return f"INSERT INTO {target} ({cols}) SELECT {cols} FROM {ident(source_view)}"
 
 
-def mark_deleted(target: str, deletes_view: str) -> str:
-    """Soft-delete header rows named in a (id, deleted_at, _run_id) view."""
+def mark_deleted(target: str, deletes_view: str, key: str = "id") -> str:
+    """Soft-delete header rows named in a (<key>, deleted_at, _run_id) view."""
+    k = ident(key)
     return (
-        f"MERGE INTO {target} t USING {ident(deletes_view)} s ON t.`id` = s.`id` "
+        f"MERGE INTO {target} t USING {ident(deletes_view)} s ON t.`{k}` = s.`{k}` "
         f"WHEN MATCHED THEN UPDATE SET t.`is_deleted` = true, t.`deleted_at` = s.`deleted_at`, "
         f"t.`_run_id` = s.`_run_id`"
     )
 
 
-def delete_lines_for(target: str, txn_ids_view: str) -> str:
+def delete_lines_for(target: str, txn_ids_view: str, parent: str = "txn_id") -> str:
     """Remove all lines of the given transactions before re-inserting them.
 
     QBO can drop lines from an edited transaction, so lines are replaced per
     changed transaction rather than upserted row by row.
     """
     return (
-        f"MERGE INTO {target} t USING (SELECT DISTINCT `txn_id` FROM {ident(txn_ids_view)}) s "
-        f"ON t.`txn_id` = s.`txn_id` WHEN MATCHED THEN DELETE"
+        f"MERGE INTO {target} t USING (SELECT DISTINCT `{ident(parent)}` FROM {ident(txn_ids_view)}) s "
+        f"ON t.`{parent}` = s.`{parent}` WHEN MATCHED THEN DELETE"
     )
 
 
-def mark_lines_deleted(target: str, deletes_view: str) -> str:
+def mark_lines_deleted(target: str, deletes_view: str, parent: str = "txn_id", key: str = "id") -> str:
     return (
-        f"MERGE INTO {target} t USING {ident(deletes_view)} s ON t.`txn_id` = s.`id` "
+        f"MERGE INTO {target} t USING {ident(deletes_view)} s ON t.`{ident(parent)}` = s.`{ident(key)}` "
         f"WHEN MATCHED THEN UPDATE SET t.`is_deleted` = true, t.`_run_id` = s.`_run_id`"
     )
 
 
-def sweep_missing(target: str, live_ids_view: str) -> str:
-    """Rows not in the live-ID snapshot and not yet deleted (weekly sweep)."""
+def sweep_missing(target: str, live_ids_view: str, key: str = "id") -> str:
+    """Rows not in the live-ID snapshot and not yet deleted (the ID sweep)."""
+    k = ident(key)
     return (
-        f"SELECT t.`id` FROM {target} t LEFT ANTI JOIN {ident(live_ids_view)} l ON t.`id` = l.`id` "
+        f"SELECT t.`{k}` FROM {target} t LEFT ANTI JOIN {ident(live_ids_view)} l ON t.`{k}` = l.`{k}` "
         f"WHERE NOT coalesce(t.`is_deleted`, false)"
     )
 
@@ -123,27 +129,6 @@ def sweep_missing(target: str, live_ids_view: str) -> str:
 
 def live_count(target: str) -> str:
     return f"SELECT count(*) AS n FROM {target} WHERE NOT coalesce(`is_deleted`, false)"
-
-
-def unbalanced_journal_entries(line_target: str, tolerance: str = "0.005") -> str:
-    return (
-        "SELECT `txn_id`, "
-        "sum(CASE WHEN `posting_type` = 'Debit' THEN `amount` ELSE 0 END) AS debits, "
-        "sum(CASE WHEN `posting_type` = 'Credit' THEN `amount` ELSE 0 END) AS credits "
-        f"FROM {line_target} WHERE NOT coalesce(`is_deleted`, false) GROUP BY `txn_id` "
-        f"HAVING abs(debits - credits) > {tolerance}"
-    )
-
-
-def header_vs_lines(header_target: str, line_target: str, tolerance: str = "0.005") -> str:
-    return (
-        "SELECT h.`id`, h.`total_amt`, coalesce(l.total, 0) AS line_total "
-        f"FROM {header_target} h LEFT JOIN ("
-        f"SELECT `txn_id`, sum(`amount`) AS total FROM {line_target} "
-        "WHERE NOT coalesce(`is_deleted`, false) GROUP BY `txn_id`) l ON h.`id` = l.`txn_id` "
-        "WHERE NOT coalesce(h.`is_deleted`, false) "
-        f"AND abs(coalesce(h.`total_amt`, 0) - coalesce(l.total, 0)) > {tolerance}"
-    )
 
 
 def maintenance(target: str, cutoff: str) -> list[str]:

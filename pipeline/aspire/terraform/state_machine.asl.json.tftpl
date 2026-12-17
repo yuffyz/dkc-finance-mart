@@ -1,0 +1,161 @@
+{
+  "Comment": "Aspire ingestion (${env}). Input: {\"mode\": \"auto\"|\"full\", \"entities\": [] | [\"Invoices\", ...], \"maintenance\": false}. Watermarks and the pending->incremental switch are committed only after quality passes.",
+  "TimeoutSeconds": 21600,
+  "StartAt": "Defaults",
+  "States": {
+    "Defaults": {
+      "Type": "Pass",
+      "Result": { "mode": "auto", "entities": [], "maintenance": false },
+      "ResultPath": "$.defaults",
+      "Next": "InitRun"
+    },
+    "InitRun": {
+      "Type": "Pass",
+      "Parameters": {
+        "args.$": "States.JsonMerge($.defaults, $$.Execution.Input, false)",
+        "run_id.$": "$$.Execution.Name"
+      },
+      "Next": "Extract"
+    },
+    "Extract": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Parameters": {
+        "JobName": "${extract_job}",
+        "Arguments": {
+          "--run_id.$": "$.run_id",
+          "--mode.$": "$.args.mode",
+          "--entities.$": "States.JsonToString($.args.entities)"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        { "ErrorEquals": ["Glue.ConcurrentRunsExceededException"], "IntervalSeconds": 120, "MaxAttempts": 10, "BackoffRate": 1.5 },
+        { "ErrorEquals": ["States.TaskFailed"], "IntervalSeconds": 300, "MaxAttempts": 1 }
+      ],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }],
+      "Next": "Merge"
+    },
+    "Merge": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Parameters": {
+        "JobName": "${merge_job}",
+        "Arguments": { "--run_id.$": "$.run_id" }
+      },
+      "ResultPath": null,
+      "Retry": [
+        { "ErrorEquals": ["Glue.ConcurrentRunsExceededException"], "IntervalSeconds": 120, "MaxAttempts": 10, "BackoffRate": 1.5 },
+        { "ErrorEquals": ["States.TaskFailed"], "IntervalSeconds": 120, "MaxAttempts": 1 }
+      ],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }],
+      "Next": "Quality"
+    },
+    "Quality": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Parameters": {
+        "JobName": "${quality_job}",
+        "Arguments": {
+          "--run_id.$": "$.run_id",
+          "--maintenance.$": "States.Format('{}', $.args.maintenance)"
+        }
+      },
+      "ResultPath": null,
+      "Retry": [
+        { "ErrorEquals": ["Glue.ConcurrentRunsExceededException"], "IntervalSeconds": 60, "MaxAttempts": 10, "BackoffRate": 1.5 }
+      ],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }],
+      "Next": "LoadManifest"
+    },
+    "LoadManifest": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:s3:getObject",
+      "Parameters": {
+        "Bucket": "${lake_bucket}",
+        "Key.$": "States.Format('bronze/aspire/_manifests/{}.json', $.run_id)"
+      },
+      "ResultSelector": { "manifest.$": "States.StringToJson($.Body)" },
+      "ResultPath": "$.loaded",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }],
+      "Next": "CommitWatermarks"
+    },
+    "CommitWatermarks": {
+      "Type": "Map",
+      "Comment": "The ONLY writer of watermarks and status. Backfilled collections become incremental here.",
+      "ItemsPath": "$.loaded.manifest.entities",
+      "MaxConcurrency": 10,
+      "ItemSelector": {
+        "entity.$": "$$.Map.Item.Value.entity",
+        "path.$": "$$.Map.Item.Value.path",
+        "watermark.$": "$$.Map.Item.Value.watermark",
+        "records.$": "$$.Map.Item.Value.records",
+        "run_id.$": "$.run_id"
+      },
+      "ItemProcessor": {
+        "ProcessorConfig": { "Mode": "INLINE" },
+        "StartAt": "WhichPath",
+        "States": {
+          "WhichPath": {
+            "Type": "Choice",
+            "Choices": [{ "Variable": "$.path", "StringEquals": "full", "Next": "CommitFull" }],
+            "Default": "CommitIncremental"
+          },
+          "CommitIncremental": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::dynamodb:updateItem",
+            "Parameters": {
+              "TableName": "${state_table}",
+              "Key": { "entity": { "S.$": "$.entity" } },
+              "UpdateExpression": "SET #st = :st, watermark = :wm, last_run_id = :run, last_path = :path, last_row_count = :n, updated_at = :now",
+              "ExpressionAttributeNames": { "#st": "status" },
+              "ExpressionAttributeValues": {
+                ":st": { "S": "incremental" },
+                ":wm": { "S.$": "$.watermark" },
+                ":now": { "S.$": "$$.State.EnteredTime" },
+                ":run": { "S.$": "$.run_id" },
+                ":path": { "S.$": "$.path" },
+                ":n": { "N.$": "States.Format('{}', $.records)" }
+              }
+            },
+            "End": true
+          },
+          "CommitFull": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::dynamodb:updateItem",
+            "Parameters": {
+              "TableName": "${state_table}",
+              "Key": { "entity": { "S.$": "$.entity" } },
+              "UpdateExpression": "SET #st = :st, last_run_id = :run, last_path = :path, last_row_count = :n, updated_at = :now",
+              "ExpressionAttributeNames": { "#st": "status" },
+              "ExpressionAttributeValues": {
+                ":st": { "S": "full" },
+                ":now": { "S.$": "$$.State.EnteredTime" },
+                ":run": { "S.$": "$.run_id" },
+                ":path": { "S.$": "$.path" },
+                ":n": { "N.$": "States.Format('{}', $.records)" }
+              }
+            },
+            "End": true
+          }
+        }
+      },
+      "ResultPath": null,
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "NotifyFailure" }],
+      "Next": "Done"
+    },
+    "Done": { "Type": "Succeed" },
+    "NotifyFailure": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "${alerts_topic_arn}",
+        "Subject": "Aspire ingestion failed (${env})",
+        "Message.$": "States.Format('Execution {} failed. Nothing was committed; the next run retries from the same watermarks. Error: {}', $$.Execution.Id, States.JsonToString($.error))"
+      },
+      "ResultPath": null,
+      "Next": "Failed"
+    },
+    "Failed": { "Type": "Fail", "Error": "AspireIngestFailed", "Cause": "See the NotifyFailure input and the Glue job logs." }
+  }
+}

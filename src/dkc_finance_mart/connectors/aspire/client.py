@@ -15,6 +15,8 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import os
+import random
+import time
 
 import requests
 
@@ -23,6 +25,20 @@ from ..config import ASPIRE_BASE_URL, ConfigError
 log = logging.getLogger(__name__)
 
 PAGE_SIZE = 500
+MAX_PAGE_SIZE = 1000          # the API rejects $top above 1000
+MAX_ATTEMPTS = 5
+RETRY_STATUS = {429, 500, 502, 503, 504}
+
+
+def _backoff(attempt: int) -> float:
+    return min(60.0, 2.0 ** attempt * 2) + random.uniform(0, 1)
+
+
+def _retry_after(resp) -> float | None:
+    try:
+        return float(resp.headers.get("Retry-After", ""))
+    except ValueError:
+        return None
 
 
 class AspireClient:
@@ -62,27 +78,75 @@ class AspireClient:
 
     # -- reads -------------------------------------------------------------
 
-    def get(self, path: str, params: dict | None = None) -> object:
-        resp = self._session.get(
+    def _send(self, path: str, params: dict) -> requests.Response:
+        return self._session.get(
             f"{self.base_url}/{path.lstrip('/')}",
             headers={"Authorization": f"Bearer {self.token}"},
-            params=params or {},
+            params=params,
             timeout=90,
         )
-        if resp.status_code == 401:
-            # Token expired mid-run; re-authorize once.
-            self._token = None
-            resp = self._session.get(
-                f"{self.base_url}/{path.lstrip('/')}",
-                headers={"Authorization": f"Bearer {self.token}"},
-                params=params or {},
-                timeout=90,
-            )
-        if resp.status_code != 200:
-            raise RuntimeError(
-                f"Aspire GET {path} -> {resp.status_code}: {resp.text[:300]}"
-            )
-        return resp.json()
+
+    def get(self, path: str, params: dict | None = None) -> object:
+        """One GET. Re-authorizes once on 401; retries 429, 5xx and network errors."""
+        params = params or {}
+        reauthorized = False
+        for attempt in range(MAX_ATTEMPTS):
+            try:
+                resp = self._send(path, params)
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                if attempt == MAX_ATTEMPTS - 1:
+                    raise
+                log.warning("Aspire GET %s: %s; retrying", path, exc)
+                time.sleep(_backoff(attempt))
+                continue
+            if resp.status_code == 401 and not reauthorized:
+                # Token expired mid-run; re-authorize once.
+                self._token = None
+                reauthorized = True
+                continue
+            if resp.status_code in RETRY_STATUS and attempt < MAX_ATTEMPTS - 1:
+                wait = _retry_after(resp) or _backoff(attempt)
+                log.warning("Aspire GET %s -> %s; retrying in %.0fs", path, resp.status_code, wait)
+                time.sleep(wait)
+                continue
+            if resp.status_code != 200:
+                raise RuntimeError(
+                    f"Aspire GET {path} -> {resp.status_code}: {resp.text[:300]}"
+                )
+            return resp.json()
+        raise RuntimeError(f"Aspire GET {path}: gave up after {MAX_ATTEMPTS} attempts")
+
+    def get_page(self, path: str, params: dict) -> list[dict]:
+        body = self.get(path, params)
+        if isinstance(body, list):
+            return body
+        return body.get("value", []) if isinstance(body, dict) else []
+
+    def iter_keyset(self, path: str, key: str, filt: str | None = None, select: str | None = None,
+                    page_size: int = MAX_PAGE_SIZE):
+        """Every record, ordered by an integer key, in pages of `key gt <last>`.
+
+        Stable under concurrent edits (offset paging can skip or repeat rows when
+        records are added mid-scan) and never hits an offset limit.
+        """
+        last = None
+        while True:
+            clauses = [f"({filt})"] if filt else []
+            if last is not None:
+                clauses.append(f"{key} gt {last}")
+            params: dict = {"$orderby": key, "$top": page_size}
+            if clauses:
+                params["$filter"] = " and ".join(clauses)
+            if select:
+                params["$select"] = select
+            page = self.get_page(path, params)
+            yield from page
+            if len(page) < page_size:
+                return
+            new_last = page[-1].get(key)
+            if new_last is None or new_last == last:
+                raise RuntimeError(f"Aspire {path}: keyset paging made no progress at {key}={last!r}")
+            last = new_last
 
     def get_all(self, path: str, filt: str | None = None, page_size: int = PAGE_SIZE) -> list[dict]:
         """Every record matching a filter, paging through $skip/$top."""

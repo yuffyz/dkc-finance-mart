@@ -4,7 +4,7 @@ from decimal import Decimal
 from openpyxl import load_workbook
 
 from dkc_finance_mart.analytics import gold_workbook as gw
-from dkc_finance_mart.pipeline.gold import Env
+from dkc_finance_mart.pipeline.qbo.gold import Env
 
 
 def test_convert_types():

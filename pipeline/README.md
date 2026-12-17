@@ -1,20 +1,25 @@
-# Data pipeline: QBO → AWS Iceberg
+# Data pipelines: QBO and Aspire → AWS Iceberg
 
-How to stand up and operate the QuickBooks Online ingestion pipeline in DKC's AWS
-account. The design and its reasoning are in
-[`docs/design/qbo-ingestion-glue-iceberg.html`](docs/design/qbo-ingestion-glue-iceberg.html).
+How to stand up and operate the ingestion pipelines in DKC's AWS account. Most of
+this guide is the QuickBooks Online pipeline; the Aspire pipeline reuses the same
+shared stacks, lake bucket and deploy workflow and is described in
+[`aspire/README.md`](aspire/README.md). The design docs are in [`docs/design/`](../docs/design/):
+[QBO](../docs/design/qbo-ingestion-glue-iceberg.html) and
+[Aspire](../docs/design/aspire-ingestion-glue-iceberg.html).
 Shared setup (Python environment, QBO credentials, authorization) is in the
 [main README](../README.md#setup).
 
 | Path | What |
 |---|---|
-| `pipeline/config/qbo_entities.yml` | entity registry: mode, lines, partition, CDC, dropped fields, inactive rows |
-| `pipeline/glue/jobs/` | Glue entrypoints `qbo_extract.py`, `qbo_merge.py`, `qbo_quality.py` |
-| `pipeline/infra/terraform/` | `bootstrap/`, `shared/`, `modules/qbo_pipeline/`, `envs/dev`, `envs/prod` |
-| `pipeline/docs/design/` | design doc + the 2026-12-01 entity probe |
-| `src/dkc_finance_mart/pipeline/` | the Python the jobs run: registry, run modes, extract, flatten, SQL |
+| `pipeline/infra/terraform/` | shared stacks: `bootstrap/`, `shared/`, `envs/dev`, `envs/prod` (each env wires both pipelines) |
+| `pipeline/qbo/config/qbo_entities.yml` | QBO entity registry: mode, lines, partition, CDC, dropped fields, inactive rows |
+| `pipeline/qbo/glue/jobs/` | Glue entrypoints `qbo_extract.py`, `qbo_merge.py`, `qbo_quality.py`, `qbo_reports.py` |
+| `pipeline/qbo/terraform/` | the QBO module: lake bucket, Athena workgroup, databases, jobs, state machines |
+| `docs/design/` | design docs (QBO, Aspire) + the 2026-12-01 QBO entity probe |
+| `pipeline/aspire/` | the Aspire pipeline: registry, Glue jobs, Terraform module ([README](aspire/README.md)) |
+| `src/dkc_finance_mart/pipeline/` | shared Python (`runtime`, `sql`, `stores`, `values`) plus `qbo/` and `aspire/` |
 | `src/dkc_finance_mart/connectors/qbo/lease.py` | the shared-token lease (also used by the laptop CLI) |
-| `tests/pipeline/` | tests, no network |
+| `tests/pipeline/{qbo,aspire}/` | tests, no network |
 
 | | |
 |---|---|
@@ -46,9 +51,9 @@ Four Terraform stacks under `pipeline/infra/terraform/`:
 | Stack | Applied by | State key | Owns |
 |---|---|---|---|
 | `bootstrap/` | an admin, once | `qbo/bootstrap.tfstate` | state bucket `dkc-tfstate-429870640818`, GitHub OIDC provider, roles `gha-qbo-plan`, `gha-qbo-deploy-dev`, `gha-qbo-deploy-prod` |
-| `shared/` | an admin, rarely | `qbo/shared.tfstate` | secrets `qbo/dkc/refresh_token` + `qbo/dkc/client`, lease table `qbo-api-lease`, bucket `dkc-artifacts-429870640818` |
-| `envs/dev` | GitHub Actions | `qbo/dev.tfstate` | `modules/qbo_pipeline` with `dev_` databases, **schedule off** |
-| `envs/prod` | GitHub Actions, manual run only | `qbo/prod.tfstate` | `modules/qbo_pipeline`, schedule on |
+| `shared/` | an admin, rarely | `qbo/shared.tfstate` | secrets `qbo/dkc/refresh_token` + `qbo/dkc/client` + `aspire/dkc/client`, lease table `qbo-api-lease`, bucket `dkc-artifacts-429870640818` |
+| `envs/dev` | GitHub Actions | `qbo/dev.tfstate` | `qbo/terraform` + `aspire/terraform` with `dev_` databases, **schedules off** |
+| `envs/prod` | GitHub Actions, manual run only | `qbo/prod.tfstate` | `qbo/terraform` + `aspire/terraform`, schedules on |
 
 Every stack pins `allowed_account_ids = ["429870640818"]`. If a command runs
 under the wrong profile (your `default` profile is a *different* account),
@@ -268,7 +273,7 @@ production token and waits for prod on the lease.
 
 ### Gold views
 
-`qbo_gold` holds Athena views over silver, defined in `pipeline/gold/views/*.sql`
+`qbo_gold` holds Athena views over silver, defined in `pipeline/qbo/gold/views/*.sql`
 and applied by the deploy workflow after `terraform apply` (dev skips views whose
 source tables it does not have). Views always show the latest merged data;
 there is nothing to refresh.
@@ -294,9 +299,9 @@ TrialBalance snapshot and fails (SNS) on any mismatch; at the first run on
 By hand:
 
 ```bash
-python -m dkc_finance_mart.pipeline.gold --env prod            # (re)apply every view
-python -m dkc_finance_mart.pipeline.gold --env prod --check    # TB tie; exit 1 on a mismatch
-python -m dkc_finance_mart.pipeline.gold --env prod --print    # rendered SQL only
+python -m dkc_finance_mart.pipeline.qbo.gold --env prod            # (re)apply every view
+python -m dkc_finance_mart.pipeline.qbo.gold --env prod --check    # TB tie; exit 1 on a mismatch
+python -m dkc_finance_mart.pipeline.qbo.gold --env prod --print    # rendered SQL only
 python -m dkc_finance_mart.cli gold-workbook                   # every view -> one .xlsx (analytics/out/)
 ```
 
@@ -308,7 +313,7 @@ order, so a view that reads another sorts after it.
 ### Report snapshots
 
 The `qbo-reports-<env>` state machine runs daily at 07:00 ET (prod only) and
-asks QBO for each report in `pipeline/config/qbo_reports.yml` **as of
+asks QBO for each report in `pipeline/qbo/config/qbo_reports.yml` **as of
 yesterday** (New York time):
 
 | Table (`qbo_silver.`) | Report | Variants (`variant` column) |
@@ -350,8 +355,8 @@ way. A past date reflects the books *today*, not what they showed back then.
 
 ### Adding an entity
 
-Set `enabled: true` (or add a new entry) in `pipeline/config/qbo_entities.yml`, make
-sure `src/dkc_finance_mart/pipeline/flatten.py` has a `HEADERS` entry for it
+Set `enabled: true` (or add a new entry) in `pipeline/qbo/config/qbo_entities.yml`, make
+sure `src/dkc_finance_mart/pipeline/qbo/flatten.py` has a `HEADERS` entry for it
 (the registry test fails otherwise), and deploy. The next run backfills that
 entity alone while the others stay incremental.
 

@@ -36,7 +36,7 @@ data "terraform_remote_state" "shared" {
 }
 
 module "pipeline" {
-  source = "../../modules/qbo_pipeline"
+  source = "../../../../qbo/terraform"
 
   env              = "dev"
   account_id       = var.account_id
@@ -54,6 +54,25 @@ module "pipeline" {
   client_secret_name       = data.terraform_remote_state.shared.outputs.client_secret_name
   lease_table_name         = data.terraform_remote_state.shared.outputs.lease_table_name
   lease_table_arn          = data.terraform_remote_state.shared.outputs.lease_table_arn
+}
+
+module "aspire" {
+  source = "../../../../aspire/terraform"
+
+  env              = "dev"
+  account_id       = var.account_id
+  region           = var.region
+  db_prefix        = "dev_"
+  schedule_enabled = false
+  alert_emails     = var.alert_emails
+
+  lake_bucket      = module.pipeline.lake_bucket
+  artifact_sha     = var.artifact_sha
+  wheel_name       = var.wheel_name
+  artifacts_bucket = data.terraform_remote_state.shared.outputs.artifacts_bucket
+
+  client_secret_arn  = data.terraform_remote_state.shared.outputs.aspire_client_secret_arn
+  client_secret_name = data.terraform_remote_state.shared.outputs.aspire_client_secret_name
 }
 
 output "state_machine_arn" {
@@ -74,4 +93,12 @@ output "databases" {
 
 output "athena_workgroup" {
   value = module.pipeline.athena_workgroup
+}
+
+output "aspire_state_machine_arn" {
+  value = module.aspire.state_machine_arn
+}
+
+output "aspire_databases" {
+  value = module.aspire.databases
 }
