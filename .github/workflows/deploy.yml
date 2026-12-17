@@ -12,7 +12,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "src/**"
+      - "app/src/**"
       - "pipeline/qbo/**"
       - "pipeline/aspire/**"
       - "config/accounts.yml"
@@ -50,7 +50,7 @@ jobs:
           python-version: "3.11"
           cache: pip
       - run: pip install -e ".[dev]"
-      - run: ruff check src/dkc_finance_mart/pipeline src/dkc_finance_mart/connectors/qbo/lease.py src/dkc_finance_mart/connectors/aspire pipeline/qbo/glue pipeline/aspire/glue tests/pipeline
+      - run: ruff check app/src/dkc_finance_mart/pipeline app/src/dkc_finance_mart/connectors/qbo/lease.py app/src/dkc_finance_mart/connectors/aspire pipeline/qbo/glue pipeline/aspire/glue tests/pipeline
       - run: pytest -q
       - run: python -m build --wheel
       - id: wheel

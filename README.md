@@ -8,9 +8,9 @@ repo holds two separate workflows that share one set of source connectors:
 | What | Lands every QBO entity (plus daily snapshots of 7 QBO reports) and every Aspire collection in AWS as Apache Iceberg tables | Reconciles QBO against Aspire and produces the finance reports |
 | Runs | AWS Glue + Step Functions: QBO entities 05:00 ET, Aspire 05:30 ET, QBO reports 07:00 ET | On demand from the CLI (`python -m dkc_finance_mart.cli …`) |
 | Reads | QBO and Aspire APIs (incremental after the first backfill) | Live QBO + Aspire APIs |
-| Writes | `qbo_bronze` / `qbo_silver` / `aspire_bronze` / `aspire_silver` Iceberg tables and `qbo_gold` views (Athena, `us-east-2`) | Workbooks, HTML and CSV in `analytics/out/` |
+| Writes | `qbo_bronze` / `qbo_silver` / `aspire_bronze` / `aspire_silver` Iceberg tables and `qbo_gold` views (Athena, `us-east-2`) | Workbooks, HTML and CSV in `app/out/` |
 | Deployed by | GitHub Actions + Terraform | nothing to deploy |
-| Start here | [`pipeline/README.md`](pipeline/README.md) | [`analytics/README.md`](analytics/README.md) |
+| Start here | [`pipeline/README.md`](pipeline/README.md) | [`app/README.md`](app/README.md) |
 
 ```
                  ┌───────────────────────── connectors (shared) ─────────────────────────┐
@@ -29,20 +29,24 @@ README.md                         this file
 pyproject.toml, requirements.txt  one Python package: dkc_finance_mart (Python 3.11+)
 config/accounts.yml               shared: QBO realm, minor version, account names, sign convention
 
-src/dkc_finance_mart/
-  cli.py                          command line for authorize/doctor and every analytics extract
-  connectors/                     shared by both workflows
-    config.py, secretstore.py       settings; refresh-token storage (file | aws)
-    qbo/                            client (paged /query, /reports, /cdc), OAuth tokens,
-                                    authorize flow, report flattening, shared-token lease
-    aspire/                         Aspire API client (OData paging)
-  pipeline/                       ingestion code the Glue jobs run
-    runtime.py, sql.py, stores.py,  shared: Glue/Spark plumbing, Iceberg SQL builders,
-    values.py                         S3 sink + DynamoDB state, value converters
-    qbo/                            QBO -> bronze -> silver: registry, run modes, extract, flatten,
-                                    report snapshots, gold view rendering, quality checks
-    aspire/                         Aspire -> bronze -> silver: registry, extract, flatten
-  analytics/                      reconciliation extracts, report writers, gold-workbook export
+app/                              the application: one Python package plus the CLI's inputs and outputs
+  README.md                         the reconciliation workflow: what each extract does, how to run it
+  src/dkc_finance_mart/             the package (built into the wheel the Glue jobs install)
+    cli.py                          command line for authorize/doctor and every analytics extract
+    connectors/                     shared by pipeline and analytics
+      config.py, secretstore.py       settings (REPO_ROOT, APP_ROOT); refresh-token storage (file | aws)
+      qbo/                            client (paged /query, /reports, /cdc), OAuth tokens,
+                                      authorize flow, report flattening, shared-token lease
+      aspire/                         Aspire API client (OData, keyset paging, retries)
+    pipeline/                       ingestion code the Glue jobs run
+      runtime.py, sql.py, stores.py,  shared: Glue/Spark plumbing, Iceberg SQL builders,
+      values.py                         S3 sink + DynamoDB state, value converters
+      qbo/                            QBO -> bronze -> silver: registry, run modes, extract, flatten,
+                                      report snapshots, gold view rendering, quality checks
+      aspire/                         Aspire -> bronze -> silver: registry, extract, flatten
+    analytics/                      reconciliation extracts, report writers, gold-workbook export
+  cashflow/                         cash-flow forecast snapshots (YAML)
+  out/                              generated reports (git-ignored)
 
 pipeline/                         everything deploy-time for the data pipelines
   README.md                         deployment and operations guide (both pipelines)
@@ -57,14 +61,10 @@ pipeline/                         everything deploy-time for the data pipelines
     README.md                         what it loads, how a run decides, how to operate it
     config/aspire_entities.yml        which Aspire collections to ingest, and how
     glue/jobs/                        aspire_extract, aspire_merge, aspire_quality
+    gold/views/                       Aspire-vs-QBO tie-out views (land in qbo_gold)
     terraform/                        the aspire module (databases, jobs, SFN, schedules)
 
 docs/design/                      design docs (HTML): QBO and Aspire ingestion, + the QBO entity probe
-
-analytics/                        everything for the reconciliation workflow
-  README.md                         what each extract does and how to run it
-  cashflow/                         cash-flow forecast snapshots (YAML)
-  out/                              generated reports (git-ignored)
 
 tests/
   pipeline/qbo/                   registry, run modes, extract, flatten, report snapshots, gold, lease, SQL
@@ -74,14 +74,15 @@ tests/
 ```
 
 Dependencies point one way: `pipeline` and `analytics` both import from
-`connectors`, and never from each other.
+`connectors`. The one crossing is `analytics.gold_workbook`, which reuses
+`pipeline.qbo.gold` to query the gold views; the pipeline never imports analytics.
 
 ## Setup
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt        # or: pip install -e ".[dev]"
-export PYTHONPATH=src
+export PYTHONPATH=app/src
 ```
 
 ### Credentials
@@ -263,7 +264,7 @@ which also avoids QBO's pagination-offset limit (error LIST-10418).
 ```bash
 pytest -q                      # everything, no network or credentials
 pytest -q tests/pipeline       # one workflow
-ruff check src/dkc_finance_mart/pipeline src/dkc_finance_mart/connectors/aspire pipeline/qbo/glue pipeline/aspire/glue tests/pipeline
+ruff check app/src/dkc_finance_mart/pipeline app/src/dkc_finance_mart/connectors/aspire pipeline/qbo/glue pipeline/aspire/glue tests/pipeline
 ```
 
 CI runs the suite on Python 3.11, the Glue 5 runtime, plus `terraform validate`

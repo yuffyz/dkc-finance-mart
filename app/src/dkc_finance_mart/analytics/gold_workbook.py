@@ -28,6 +28,7 @@ from ..pipeline.qbo.gold import REGION, Env, run_query
 # Sheet order. gl_detail (all history, ~420k rows) is left out: it does not fit a
 # worksheet comfortably; ask for it explicitly if needed (Excel's limit is 1,048,576).
 DEFAULT_VIEWS = [
+    "tieout_summary_monthly",
     "trial_balance_monthly",
     "gl_detail_recent",
     "ar_open_items",
@@ -42,6 +43,11 @@ DEFAULT_VIEWS = [
     "vendors",
     "accounts",
     "tb_tie_check",
+    # Aspire-vs-QBO tie-outs (detail behind tieout_summary_monthly)
+    "tieout_over_under_monthly",
+    "tieout_ar_rollforward_monthly",
+    "tieout_receipt_bill",
+    "tieout_deposit",
 ]
 EXCEL_MAX_ROWS = 1_048_575  # plus the header row
 
@@ -154,9 +160,9 @@ def run(env_name: str = "prod", views: list[str] | None = None, out: Path | None
         counts.append((view, len(rows)))
         print(f"  {view:24} {len(rows):>9,} rows")
     if out is None:
-        from ..connectors.config import REPO_ROOT
+        from ..connectors.config import APP_ROOT
 
-        out = REPO_ROOT / "analytics" / "out" / f"QBO_Mart_{env_name}_{date.today().isoformat()}.xlsx"
+        out = APP_ROOT / "out" / f"QBO_Mart_{env_name}_{date.today().isoformat()}.xlsx"
     about = [
         ("Source", f"Athena {env.workgroup}, database {env.gold} (QuickBooks Online via the Glue pipeline)"),
         ("Generated", datetime.now().strftime("%Y-%m-%d %H:%M")),
@@ -164,6 +170,7 @@ def run(env_name: str = "prod", views: list[str] | None = None, out: Path | None
         ("Sign", "debit/credit are positive; net_amount and balance = debit - credit"),
         ("Summing reports", "trial_balance_monthly.balance is the closing balance as QBO's TrialBalance shows it"),
         ("tb_tie_check", "Empty = the mart ties to QBO's TrialBalance to the cent"),
+        ("tieout_*", "Aspire vs QBO: summary by month, then over/under, A/R, receipts vs bills, deposits"),
         ("Fetch time", f"{time.time() - started:.0f} s"),
     ] + [(f"sheet: {v}", f"{n:,} rows") for v, n in counts]
     return write_workbook(sheets, Path(out).expanduser(), about), counts

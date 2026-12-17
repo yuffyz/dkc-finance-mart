@@ -1,12 +1,18 @@
-"""Gold layer: Athena views over silver, applied from pipeline/qbo/gold/views/*.sql.
+"""Gold layer: Athena views over silver, applied from pipeline/qbo/gold/views/*.sql
+and pipeline/aspire/gold/views/*.sql (the Aspire-vs-QBO tie-outs).
 
 Views, not tables: they always show the latest merged silver data, with no job
 to schedule and nothing to refresh. Each file is one CREATE OR REPLACE VIEW,
-applied in file-name order (gl_detail first; later views read it).
+applied in file-name order across both folders (gl_detail first; later views
+read it; the tie-outs are numbered 70+ because they read QBO gold views).
+All views land in the QBO gold database.
 
 Placeholders in the SQL, filled in by render():
 
-  ${silver} ${gold}        database names for the environment (dev_ prefix in dev)
+  ${silver} ${gold}        QBO database names for the environment (dev_ prefix in dev)
+  ${aspire_silver}         Aspire silver database (dev_aspire_silver in dev)
+  ${ar_account}            SQL string literal, accounts.accounts_receivable
+  ${aspire_customer}       SQL string literal, accounts.aspire_customer
   ${over_under_account}    SQL string literal, config/accounts.yml accounts.over_under
   ${bank_accounts}         comma list of literals, accounts.bank
   ${ap_exclusions}         comma list of literals, exclusions.ap_subaccounts
@@ -36,6 +42,8 @@ from ...connectors.config import REPO_ROOT, ConfigError
 log = logging.getLogger(__name__)
 
 VIEWS_DIR = REPO_ROOT / "pipeline" / "qbo" / "gold" / "views"
+ASPIRE_VIEWS_DIR = REPO_ROOT / "pipeline" / "aspire" / "gold" / "views"
+VIEWS_DIRS = (VIEWS_DIR, ASPIRE_VIEWS_DIR)
 ACCOUNTS_FILE = REPO_ROOT / "config" / "accounts.yml"
 REGION = "us-east-2"
 _VIEW_NAME = re.compile(r"CREATE\s+OR\s+REPLACE\s+VIEW\s+\S+?\.(\w+)\s+AS", re.IGNORECASE)
@@ -47,13 +55,15 @@ class Env:
     silver: str
     gold: str
     workgroup: str
+    aspire_silver: str = ""
 
     @classmethod
     def of(cls, env: str) -> Env:
         if env not in {"dev", "prod"}:
             raise ConfigError(f"env must be dev or prod, got {env!r}")
         prefix = "dev_" if env == "dev" else ""
-        return cls(env, f"{prefix}qbo_silver", f"{prefix}qbo_gold", f"dkc-finance-{env}")
+        return cls(env, f"{prefix}qbo_silver", f"{prefix}qbo_gold", f"dkc-finance-{env}",
+                   f"{prefix}aspire_silver")
 
 
 def sql_literal(value: str) -> str:
@@ -75,6 +85,9 @@ def template_values(env: Env, accounts_file: Path = ACCOUNTS_FILE) -> dict[str, 
     return {
         "silver": env.silver,
         "gold": env.gold,
+        "aspire_silver": env.aspire_silver,
+        "ar_account": sql_literal(accounts.get("accounts_receivable") or "Accounts Receivable"),
+        "aspire_customer": sql_literal(accounts.get("aspire_customer") or "Aspire System"),
         "over_under_account": sql_literal(accounts["over_under"]),
         "bank_accounts": sql_list(list(accounts.get("bank") or [])),
         "ap_exclusions": sql_list(list(exclusions.get("ap_subaccounts") or [])),
@@ -88,11 +101,17 @@ class View:
     sql: str
 
 
-def render(env: Env, views_dir: Path = VIEWS_DIR, accounts_file: Path = ACCOUNTS_FILE) -> list[View]:
-    """Every view, in apply order, with placeholders filled. Unknown placeholders are errors."""
+def render(env: Env, views_dir: Path | tuple[Path, ...] = VIEWS_DIRS,
+           accounts_file: Path = ACCOUNTS_FILE) -> list[View]:
+    """Every view, in apply order, with placeholders filled. Unknown placeholders are errors.
+
+    `views_dir` is one folder or several; files are ordered by name across all of them.
+    """
     values = template_values(env, accounts_file)
+    dirs = [Path(views_dir)] if isinstance(views_dir, (str, Path)) else [Path(d) for d in views_dir]
+    files = sorted((f for d in dirs for f in d.glob("*.sql")), key=lambda f: f.name)
     views = []
-    for path in sorted(Path(views_dir).glob("*.sql")):
+    for path in files:
         text = path.read_text()
         try:
             sql = Template(text).substitute(values)

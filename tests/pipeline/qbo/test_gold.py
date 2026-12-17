@@ -7,8 +7,9 @@ from dkc_finance_mart.pipeline.qbo import gold
 
 
 def test_env_names():
-    assert gold.Env.of("prod") == gold.Env("prod", "qbo_silver", "qbo_gold", "dkc-finance-prod")
-    assert gold.Env.of("dev") == gold.Env("dev", "dev_qbo_silver", "dev_qbo_gold", "dkc-finance-dev")
+    assert gold.Env.of("prod") == gold.Env("prod", "qbo_silver", "qbo_gold", "dkc-finance-prod", "aspire_silver")
+    assert gold.Env.of("dev") == gold.Env("dev", "dev_qbo_silver", "dev_qbo_gold", "dkc-finance-dev",
+                                          "dev_aspire_silver")
     with pytest.raises(ConfigError):
         gold.Env.of("staging")
 
@@ -21,20 +22,25 @@ def test_repo_views_render_cleanly_in_order():
     assert names.index("trial_balance_monthly") < names.index("over_under_monthly")
     assert {"gl_detail_recent", "tb_tie_check", "ar_open_items", "ap_open_items", "cash_activity",
             "accounts", "vendors", "customers", "bills", "invoices", "payments", "deposits"} <= set(names)
+    # Aspire tie-outs come from the second folder, after the QBO views they read.
+    tieouts = ["tieout_over_under_monthly", "tieout_ar_rollforward_monthly", "tieout_receipt_bill",
+               "tieout_deposit", "tieout_summary_monthly"]
+    assert names[-len(tieouts):] == tieouts
+    assert names.index("over_under_monthly") < names.index("tieout_over_under_monthly")
     for v in views:
         assert "${" not in v.sql, v.file
         assert not v.sql.endswith(";")
         assert f"VIEW qbo_gold.{v.name} AS" in v.sql
         # No view reaches into another environment's databases.
-        assert "dev_qbo" not in v.sql
+        assert "dev_qbo" not in v.sql and "dev_aspire" not in v.sql
         # Literal JSON paths survive templating ($$ -> $).
         assert "'$$" not in v.sql
 
 
 def test_dev_render_uses_dev_databases():
     for v in gold.render(gold.Env.of("dev")):
-        refs = set(re.findall(r"\b(\w*qbo_(?:silver|gold))\.", v.sql))
-        assert refs <= {"dev_qbo_silver", "dev_qbo_gold"}, (v.file, refs)
+        refs = set(re.findall(r"\b(\w*(?:qbo|aspire)_(?:silver|gold))\.", v.sql))
+        assert refs <= {"dev_qbo_silver", "dev_qbo_gold", "dev_aspire_silver"}, (v.file, refs)
 
 
 def test_accounts_config_is_substituted_as_escaped_literals(tmp_path):

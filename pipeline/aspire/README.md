@@ -14,8 +14,8 @@ is in the [pipeline README](../README.md); the design and its reasoning are in
 | `config/aspire_entities.yml` | registry: key, mode, change-timestamp field, child tables, dropped fields |
 | `glue/jobs/` | `aspire_extract.py`, `aspire_merge.py`, `aspire_quality.py` |
 | `terraform/` | the module: databases, state table, Glue role + jobs, state machine, schedules, alarms |
-| `src/dkc_finance_mart/pipeline/aspire/` | registry, extract (plans, paging, key snapshot), flatten (schema inference) |
-| `src/dkc_finance_mart/connectors/aspire/client.py` | API client: auth, retries, keyset and offset paging |
+| `app/src/dkc_finance_mart/pipeline/aspire/` | registry, extract (plans, paging, key snapshot), flatten (schema inference) |
+| `app/src/dkc_finance_mart/connectors/aspire/client.py` | API client: auth, retries, keyset and offset paging |
 | `tests/pipeline/aspire/` | tests, no network |
 
 ## What gets deployed (per env)
@@ -103,13 +103,47 @@ Dry run on the laptop, no AWS (uses your Keychain `ASPIRE_*` exports, writes the
 bronze layout to a folder):
 
 ```bash
-PYTHONPATH=src python -m dkc_finance_mart.pipeline.aspire.extract --out /tmp/aspire --entities Invoices,Divisions
+PYTHONPATH=app/src python -m dkc_finance_mart.pipeline.aspire.extract --out /tmp/aspire --entities Invoices,Divisions
 ```
 
 **Add a collection:** add a line to `config/aspire_entities.yml` (key, mode, and
 `updated` for incremental), push. The next run backfills it.
 
+## Tie-outs against QBO
+
+Five Athena views in `qbo_gold`, defined in `gold/views/*.sql` and applied with
+the QBO gold views (deploy workflow, or
+`python -m dkc_finance_mart.pipeline.qbo.gold --env prod`). They follow the
+rules of the CLI reconciliations in `app/` but read the lake, so they
+cover all history at once. `gold-workbook` exports them as sheets.
+
+| View | Aspire side | QBO side | `status` |
+|---|---|---|---|
+| `tieout_over_under_monthly` | invoiced revenue (InvoiceRevenues, ex tax) − earned revenue (WorkTicketRevenues) | journal-entry movement on Over/Under Aspire, credit-positive | `TIED` (within 1.00), `DIFFERENCE`, `NOT_POSTED` (month-end journal not in QBO yet) |
+| `tieout_ar_rollforward_monthly` | non-void invoices − payment allocations (credit memos split out) | A/R movement for the Aspire customer: month-end export JE, other JEs, payments | same as above |
+| `tieout_receipt_bill` | approved receipt (revisions resolved against the bill) | bill whose PrivateNote says `Aspire Receipt Number: <n>` | `MATCHED`, `ROUNDING` (≤ 0.05), `AMOUNT_VARIANCE`, `AMBIGUOUS`, `MISSING_IN_QBO` (synced, no bill), `NOT_SYNCED`, `DUPLICATE_BILLS`, `ORPHAN_IN_QBO`, `RECEIPT_NOT_APPROVED` |
+| `tieout_deposit` | bank deposit | deposit lines whose CheckNum is the BankDepositID, within 7 days | `MATCHED`, `ROUNDING` (≤ 1.00), `AMOUNT_VARIANCE`, `MISSING_IN_QBO`, `PENDING` (not sent), `QBO_ONLY` (review, not a break) |
+| `tieout_summary_monthly` | | | one row per tie-out per month, with a break count |
+
+`is_break` marks the receipt and deposit rows that need a look. Things learned
+building them (2026-12-17):
+
+- **Over/Under is earned vs invoiced, not RevenueVariances.** The 170
+  RevenueVariance rows are occasional manual adjustments; the monthly journal is
+  invoiced − earned, which tracks QBO within a few hundred dollars most months.
+  The rest is Aspire recalculating history after QBO's journal was posted (10–26
+  days after month end); `aspire_earned_created_after_posting` shows the part
+  that comes from revenue rows created later.
+- **A/R moves on timing.** The cash leg swings month to month (allocation date
+  vs QBO payment date) and largely cancels; `cumulative_difference` shows the
+  running gap.
+- **Deposit references come from the raw JSON.** Payment-linked QBO deposit
+  lines have no `DetailType`, so the silver `deposit_line.check_num` is empty for
+  them, and CheckNum also holds check numbers back to 1999, hence the 7-day window.
+- **`receipt_number` is `decimal` in silver** (only `…ID` fields are inferred as
+  integers); the view casts it to bigint.
+
 ## Not built yet
 
-- Gold views over `aspire_silver` (for example Aspire-vs-QBO tie-outs in Athena).
-  The CLI reconciliations in `analytics/` still read the live API.
+- The CLI reconciliations in `app/` still read the live API; they could
+  read these views instead.

@@ -22,7 +22,7 @@ jobs:
           cache: pip
       - run: pip install -e ".[dev]"
       - name: Lint (ingestion code)
-        run: ruff check src/dkc_finance_mart/pipeline src/dkc_finance_mart/connectors/qbo/lease.py src/dkc_finance_mart/connectors/aspire pipeline/qbo/glue pipeline/aspire/glue tests/pipeline
+        run: ruff check app/src/dkc_finance_mart/pipeline app/src/dkc_finance_mart/connectors/qbo/lease.py app/src/dkc_finance_mart/connectors/aspire pipeline/qbo/glue pipeline/aspire/glue tests/pipeline
       - name: Tests
         run: pytest -q
       - name: Build wheel

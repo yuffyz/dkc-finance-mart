@@ -297,7 +297,7 @@ def _rolls():
 def test_forecast_vs_actual_against_the_real_snapshot():
     """Week 1 of 2026-08-11 plans 64,750 in (14,750 checks + 50,000 monthly)
     and 78,500 of bills."""
-    flow = cash_flow.load("analytics/cashflow/2026-08-11.yml")
+    flow = cash_flow.load("app/cashflow/2026-08-11.yml")
     result = forecast_vs_actual(flow, "2026-08-10", _rolls())
     assert result["week"] == 1
     assert result["forecast_receipts"] == pytest.approx(64_750.0)
@@ -312,7 +312,7 @@ def test_forecast_vs_actual_against_the_real_snapshot():
 
 
 def test_forecast_week_not_in_snapshot_returns_none():
-    flow = cash_flow.load("analytics/cashflow/2026-08-11.yml")
+    flow = cash_flow.load("app/cashflow/2026-08-11.yml")
     assert forecast_vs_actual(flow, "2026-11-02", _rolls()) is None
 
 
@@ -371,7 +371,7 @@ def test_run_end_to_end_ties():
     aspire = FakeAspire([{"BankDepositID": 1, "DepositDate": "2026-08-10",
                           "DepositAmount": 25_000.0, "DateSentToAccounting": "2026-08-10"}])
     recon = run("2026-08-10", FakeQBO(), aspire, settings=SETTINGS,
-                cash_flow=cash_flow.load("analytics/cashflow/2026-08-11.yml"))
+                cash_flow=cash_flow.load("app/cashflow/2026-08-11.yml"))
 
     assert recon.passes and not recon.has_pending
     assert [roll.gap for roll in recon.rolls] == [0.0, 0.0]
@@ -417,7 +417,7 @@ def _recon_with_positions():
         "WF - Line of Credit": 87_558.19,
         "Penn Community Bank - New LOC": 250_000.0,
     })
-    flow = cash_flow.load("analytics/cashflow/2026-08-11.yml")
+    flow = cash_flow.load("app/cashflow/2026-08-11.yml")
     return run("2026-08-10", qbo, aspire, settings=SETTINGS, cash_flow=flow), flow
 
 

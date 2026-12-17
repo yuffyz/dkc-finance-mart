@@ -1,4 +1,11 @@
-# Analytics: QBO ↔ Aspire reconciliation
+# App: the dkc_finance_mart package and the QBO ↔ Aspire reconciliation
+
+`app/` holds the whole Python package (`app/src/dkc_finance_mart`: connectors,
+the ingestion code the Glue jobs run, and the analytics) plus the CLI's inputs
+(`cashflow/`) and outputs (`out/`). The pipeline side is documented in
+[`pipeline/README.md`](../pipeline/README.md); this page is the reconciliation
+workflow.
+
 
 Reconciliation extracts and reports for DKC Landscaping: QuickBooks Online
 against Aspire. These run on demand from a laptop (or a scheduler) through the
@@ -8,10 +15,11 @@ credentials and the one-time QBO authorization are in the
 
 | Path | What |
 |---|---|
-| `src/dkc_finance_mart/analytics/` | the extracts and report writers (`over_under`, `ar_rollforward`, `ar_aging`, `ar_risk`, `ap_aging`, `ap_receipts`, `cash_flow`, `cash_recon`, …) |
-| `src/dkc_finance_mart/cli.py` | the command line (`doctor`, `over-under`, `cash-recon`, …) |
-| `analytics/cashflow/` | cash-flow forecast snapshots (YAML), e.g. `2026-08-11.yml` |
-| `analytics/out/` | generated workbooks, HTML and CSV (git-ignored) |
+| `app/src/dkc_finance_mart/analytics/` | the extracts and report writers (`over_under`, `ar_rollforward`, `ar_aging`, `ar_risk`, `ap_aging`, `ap_receipts`, `cash_flow`, `cash_recon`, …) |
+| `app/src/dkc_finance_mart/cli.py` | the command line (`doctor`, `over-under`, `cash-recon`, …) |
+| `app/src/dkc_finance_mart/pipeline/`, `connectors/` | ingestion code and API clients, shared with the data pipeline |
+| `app/cashflow/` | cash-flow forecast snapshots (YAML), e.g. `2026-08-11.yml` |
+| `app/out/` | generated workbooks, HTML and CSV (git-ignored) |
 | `tests/analytics/` | tests for the extracts, fixtures only, no network |
 
 ## The one thing to understand first
@@ -44,9 +52,9 @@ control balance. See **Usage** below.
 
 
 ```bash
-PYTHONPATH=src python -m dkc_finance_mart.cli doctor           # credentials + connectivity
-PYTHONPATH=src python -m dkc_finance_mart.cli over-under 2026-01
-PYTHONPATH=src python -m dkc_finance_mart.cli over-under 2026-01 --json --tolerance 5
+PYTHONPATH=app/src python -m dkc_finance_mart.cli doctor           # credentials + connectivity
+PYTHONPATH=app/src python -m dkc_finance_mart.cli over-under 2026-01
+PYTHONPATH=app/src python -m dkc_finance_mart.cli over-under 2026-01 --json --tolerance 5
 ```
 
 `doctor` is the end-to-end check: it refreshes a token, resolves the
@@ -60,14 +68,16 @@ on it.
 
 ```bash
 aws login --profile dkc                                          # AWS sign-in, not the QBO token
-PYTHONPATH=src python -m dkc_finance_mart.cli gold-workbook      # ~2 min
-open analytics/out/QBO_Mart_prod_$(date +%F).xlsx
+PYTHONPATH=app/src python -m dkc_finance_mart.cli gold-workbook      # ~2 min
+open app/out/QBO_Mart_prod_$(date +%F).xlsx
 ```
 
 Exports the `qbo_gold` views built by the data pipeline (GL detail for the
 current and prior year, monthly trial balance, AR/AP open items, cash activity,
 over/under by month, invoices, bills, payments, deposits, customers, vendors,
-accounts and the TB tie check) to one workbook, one Excel table per sheet,
+accounts, the TB tie check, and the Aspire-vs-QBO tie-outs: a monthly summary
+plus over/under, A/R roll-forward, receipts vs bills and deposits) to one
+workbook, one Excel table per sheet,
 typed so PivotTables work directly. Pick sheets with
 `--views trial_balance_monthly,ar_open_items`; `--views gl_detail` adds all GL
 history (~420k rows). Re-run to refresh. The data is as of the pipeline's last
@@ -87,9 +97,9 @@ the commit message. This is the one calibration the code cannot do for you.
 ### Weekly cash reconciliation
 
 ```bash
-PYTHONPATH=src python -m dkc_finance_mart.cli cash-recon                          # last completed Mon–Sun week
-PYTHONPATH=src python -m dkc_finance_mart.cli cash-recon --week-start 2026-09-21 \
-  --params analytics/cashflow/2026-08-11.yml                          # + forecast vs actual
+PYTHONPATH=app/src python -m dkc_finance_mart.cli cash-recon                          # last completed Mon–Sun week
+PYTHONPATH=app/src python -m dkc_finance_mart.cli cash-recon --week-start 2026-09-21 \
+  --params app/cashflow/2026-08-11.yml                          # + forecast vs actual
 ```
 
 `cash-flow` is the forecast. `cash-recon` reports what actually happened in the
@@ -108,7 +118,7 @@ deposits with no Aspire origin (loan draws, legacy customers) are listed as
 between the configured bank accounts are left out of the forecast comparison.
 
 `--xlsx [PATH]` writes a workbook in the `CashFlow_Weekly_*.xlsx` layout
-(default `analytics/out/CashFlow_Weekly_<M.D.YY>.xlsx`) with two tabs:
+(default `app/out/CashFlow_Weekly_<M.D.YY>.xlsx`) with two tabs:
 
 - **`M.D.YY`**: the next snapshot, cell-for-cell in the source layout (labels
   in column A, blue inputs, live `SUM` / surplus formulas). Cash, cards and LOCs

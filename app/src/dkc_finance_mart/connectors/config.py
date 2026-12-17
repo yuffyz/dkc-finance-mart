@@ -15,7 +15,8 @@ from pathlib import Path
 
 import yaml
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[4]   # app/src/dkc_finance_mart/connectors/config.py
+APP_ROOT = REPO_ROOT / "app"                      # the CLI: snapshots in cashflow/, reports in out/
 DEFAULT_CONFIG = REPO_ROOT / "config" / "accounts.yml"
 
 QBO_AUTH_BASE = "https://appcenter.intuit.com/connect/oauth2"

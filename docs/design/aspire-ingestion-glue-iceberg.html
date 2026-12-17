@@ -476,7 +476,7 @@ ClockTimes: {table: clock_time, key: ClockTimeID, mode: full}     # no change st
 <!-- 6 -->
 <h2 id="layout"><span class="num">6.</span>Repo layout</h2>
 <p>The reorganization put each source's pipeline under its own folder, with shared pieces kept in one place:</p>
-<pre><code>src/dkc_finance_mart/
+<pre><code>app/src/dkc_finance_mart/
   connectors/aspire/client.py           # auth, 401 re-auth, 429/5xx/timeout retries, keyset paging
   pipeline/
     runtime.py, sql.py, stores.py,      # shared with QBO
@@ -496,7 +496,7 @@ pipeline/
 docs/design/aspire-ingestion-glue-iceberg.html   # this document
 tests/pipeline/aspire/                  # registry, flatten, extract (fake client), client paging and retries</code></pre>
 <p>As with QBO, the shape logic is plain Python and tested without Spark or network. The dry run is runnable from a laptop:</p>
-<pre><code>PYTHONPATH=src python -m dkc_finance_mart.pipeline.aspire.extract --out /tmp/aspire --entities Invoices,Divisions</code></pre>
+<pre><code>PYTHONPATH=app/src python -m dkc_finance_mart.pipeline.aspire.extract --out /tmp/aspire --entities Invoices,Divisions</code></pre>
 
 <!-- 7 -->
 <h2 id="terraform"><span class="num">7.</span>Terraform</h2>
@@ -566,9 +566,9 @@ tests/pipeline/aspire/                  # registry, flatten, extract (fake clien
     <p class="done">quality passes, every collection's state is <code>incremental</code> or <code>full</code>, and the next scheduled run is incremental.</p>
   </div></div>
   <div class="phase"><div class="badge">5</div><div>
-    <h4>Gold over Aspire (not started)</h4>
-    <p>Athena views that tie Aspire to QBO: invoices and payments vs AR, receipts vs bills, bank deposits vs QBO deposits, revenue variances vs Over/Under Aspire. Then the <code>analytics/</code> reconciliations can read the lake instead of the live API.</p>
-    <p class="done">each tie-out view returns only real differences.</p>
+    <h4>Tie-outs against QBO (done 2026-12-17)</h4>
+    <p>Five views in <code>qbo_gold</code>: <code>tieout_over_under_monthly</code> (Aspire invoiced − earned vs the Over/Under Aspire journal; RevenueVariances turned out to be occasional manual adjustments, not the monthly driver), <code>tieout_ar_rollforward_monthly</code>, <code>tieout_receipt_bill</code>, <code>tieout_deposit</code> and <code>tieout_summary_monthly</code>. Next: the <code>analytics/</code> reconciliations can read these instead of the live API.</p>
+    <p class="done">every row has a status, and the matched share is high enough that the breaks are worth reading (receipts 2,459 of 2,688 matched; deposits 1,540 of 1,587).</p>
   </div></div>
 </div>
 

@@ -17,8 +17,8 @@ Shared setup (Python environment, QBO credentials, authorization) is in the
 | `pipeline/qbo/terraform/` | the QBO module: lake bucket, Athena workgroup, databases, jobs, state machines |
 | `docs/design/` | design docs (QBO, Aspire) + the 2026-12-01 QBO entity probe |
 | `pipeline/aspire/` | the Aspire pipeline: registry, Glue jobs, Terraform module ([README](aspire/README.md)) |
-| `src/dkc_finance_mart/pipeline/` | shared Python (`runtime`, `sql`, `stores`, `values`) plus `qbo/` and `aspire/` |
-| `src/dkc_finance_mart/connectors/qbo/lease.py` | the shared-token lease (also used by the laptop CLI) |
+| `app/src/dkc_finance_mart/pipeline/` | shared Python (`runtime`, `sql`, `stores`, `values`) plus `qbo/` and `aspire/` |
+| `app/src/dkc_finance_mart/connectors/qbo/lease.py` | the shared-token lease (also used by the laptop CLI) |
 | `tests/pipeline/{qbo,aspire}/` | tests, no network |
 
 | | |
@@ -148,7 +148,7 @@ export SECRET_BACKEND=aws
 export QBO_API_LEASE_TABLE=qbo-api-lease
 
 # 3. prove it works (refreshes through Secrets Manager under the lease)
-PYTHONPATH=src python -m dkc_finance_mart.cli doctor
+PYTHONPATH=app/src python -m dkc_finance_mart.cli doctor
 ```
 
 Once `doctor` passes, delete the old copy so nothing can use it:
@@ -289,6 +289,19 @@ there is nothing to refresh.
 | `over_under_monthly` | the Over/Under Aspire plug by month: JE movement, other movement (should be zero), closing balance |
 | `invoices`, `bills`, `payments`, `deposits`, `customers`, `vendors`, `accounts` | flat lists; customer/vendor contact details left out |
 
+The Aspire-vs-QBO tie-outs live in the same database, defined in
+`pipeline/aspire/gold/views/*.sql` (numbered 70+, applied after the QBO views
+they read). Each has a `status` column; see
+[`aspire/README.md`](aspire/README.md#tie-outs-against-qbo) for what each status means.
+
+| View | Grain |
+|---|---|
+| `tieout_summary_monthly` | tie-out × month: Aspire amount, QBO amount, difference, status, break count |
+| `tieout_over_under_monthly` | month: Aspire invoiced − earned revenue vs the Over/Under Aspire journal |
+| `tieout_ar_rollforward_monthly` | month: Aspire invoiced − applied vs the Aspire customer's A/R movement, by leg |
+| `tieout_receipt_bill` | Aspire receipt number vs the QBO bill(s) tagged with it |
+| `tieout_deposit` | Aspire bank deposit vs QBO deposit lines; plus QBO-only deposit amounts |
+
 `gl_detail` assumes a few accounts QBO posts to implicitly (AR 90, AP 92,
 Undeposited Funds 30, Sales Tax Payable 199, Uncategorized Income 205 for one
 amount-only 2020 invoice line); they are listed at the top of
@@ -302,7 +315,7 @@ By hand:
 python -m dkc_finance_mart.pipeline.qbo.gold --env prod            # (re)apply every view
 python -m dkc_finance_mart.pipeline.qbo.gold --env prod --check    # TB tie; exit 1 on a mismatch
 python -m dkc_finance_mart.pipeline.qbo.gold --env prod --print    # rendered SQL only
-python -m dkc_finance_mart.cli gold-workbook                   # every view -> one .xlsx (analytics/out/)
+python -m dkc_finance_mart.cli gold-workbook                   # every view -> one .xlsx (app/out/)
 ```
 
 Adding a view: drop a `NN_name.sql` file with one `CREATE OR REPLACE VIEW
@@ -356,7 +369,7 @@ way. A past date reflects the books *today*, not what they showed back then.
 ### Adding an entity
 
 Set `enabled: true` (or add a new entry) in `pipeline/qbo/config/qbo_entities.yml`, make
-sure `src/dkc_finance_mart/pipeline/qbo/flatten.py` has a `HEADERS` entry for it
+sure `app/src/dkc_finance_mart/pipeline/qbo/flatten.py` has a `HEADERS` entry for it
 (the registry test fails otherwise), and deploy. The next run backfills that
 entity alone while the others stay incremental.
 
@@ -384,9 +397,9 @@ A human with a browser re-authorizes, and the new token goes straight to
 Secrets Manager because the laptop runs with `SECRET_BACKEND=aws`:
 
 ```bash
-PYTHONPATH=src python -m dkc_finance_mart.cli authorize --manual \
+PYTHONPATH=app/src python -m dkc_finance_mart.cli authorize --manual \
   --redirect-uri https://quantumdev.us/qbo/callback
-PYTHONPATH=src python -m dkc_finance_mart.cli doctor
+PYTHONPATH=app/src python -m dkc_finance_mart.cli doctor
 ```
 
 Then re-run the failed execution with `{"mode":"auto"}`. Nothing was committed

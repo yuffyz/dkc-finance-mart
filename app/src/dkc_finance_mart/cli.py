@@ -296,7 +296,7 @@ def _cmd_cash_recon(args) -> int:
     if args.xlsx is not None:
         from pathlib import Path
 
-        from .connectors.config import REPO_ROOT
+        from .connectors.config import APP_ROOT
         from .analytics import cash_recon_report
 
         out = sys.stderr if args.json else sys.stdout
@@ -323,7 +323,7 @@ def _cmd_cash_recon(args) -> int:
             aspire_ar = None
 
         path = Path(args.xlsx) if args.xlsx else (
-            REPO_ROOT / "analytics" / "out" / cash_recon_report.default_filename(recon, args.as_of))
+            APP_ROOT / "out" / cash_recon_report.default_filename(recon, args.as_of))
         written = cash_recon_report.write_xlsx(
             recon, path, flow=flow, aspire_ar=aspire_ar, recon_flow=forecast_flow, **positions)
         print(f"\n  workbook written: {written}", file=out)
@@ -347,10 +347,11 @@ def _cmd_cash_recon(args) -> int:
 
 def _cmd_cash_flow_import(args) -> int:
     from .analytics import cash_flow as cf
+    from .connectors.config import APP_ROOT
 
     flow = cf.load_xlsx(args.xlsx, args.tab)
     problems = flow.verify()
-    written = cf.dump(flow, args.out or f"analytics/cashflow/{flow.as_of}.yml")
+    written = cf.dump(flow, args.out or str(APP_ROOT / "cashflow" / f"{flow.as_of}.yml"))
     print(f"  {flow.tab_name}: {len(flow.weeks)} weeks, "
           f"{sum(len(w.bills) for w in flow.weeks)} bills -> {written}")
     for problem in problems:
@@ -502,7 +503,7 @@ def main(argv: list[str] | None = None) -> int:
     cfp.add_argument(
         "--params",
         required=True,
-        help="snapshot YAML, e.g. analytics/cashflow/2026-08-11.yml",
+        help="snapshot YAML, e.g. app/cashflow/2026-08-11.yml",
     )
     cfp.add_argument("--xlsx", default=None, help="write the workbook to this path")
     cfp.add_argument(
@@ -527,7 +528,7 @@ def main(argv: list[str] | None = None) -> int:
     cr.add_argument(
         "--params",
         default=None,
-        help="forecast snapshot: a YAML such as analytics/cashflow/2026-08-11.yml, or "
+        help="forecast snapshot: a YAML such as app/cashflow/2026-08-11.yml, or "
              "a CashFlow_Weekly_*.xlsx workbook straight from Dropbox",
     )
     cr.add_argument("--tab", default=None,
@@ -553,7 +554,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="write the workbook in the CashFlow_Weekly layout: the rolled-forward "
              "snapshot plus a Recon tab. Without a path, writes "
-             "analytics/out/CashFlow_Weekly_<M.D.YY>.xlsx",
+             "app/out/CashFlow_Weekly_<M.D.YY>.xlsx",
     )
     cr.add_argument("--tolerance", type=float, default=1.00)
     cr.add_argument(
@@ -572,7 +573,7 @@ def main(argv: list[str] | None = None) -> int:
     cfi.add_argument("xlsx", help="CashFlow_Weekly_*.xlsx")
     cfi.add_argument("--tab", default=None, help="tab to read (default: the first)")
     cfi.add_argument("--out", default=None,
-                     help="YAML to write (default: analytics/cashflow/<as-of>.yml)")
+                     help="YAML to write (default: app/cashflow/<as-of>.yml)")
 
     apa = sub.add_parser(
         "ap-aging", help="vendor-level A/P aging with payment priority"
@@ -602,7 +603,7 @@ def main(argv: list[str] | None = None) -> int:
     gw.add_argument("--views", default=None,
                     help="comma list of gold views (default: every view except full gl_detail)")
     gw.add_argument("--out", default=None,
-                    help="workbook path (default: analytics/out/QBO_Mart_<env>_<date>.xlsx)")
+                    help="workbook path (default: app/out/QBO_Mart_<env>_<date>.xlsx)")
 
     args = parser.parse_args(argv)
     logging.basicConfig(

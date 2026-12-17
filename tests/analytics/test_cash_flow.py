@@ -22,7 +22,7 @@ from dkc_finance_mart.analytics.cash_flow import (
     write_xlsx,
 )
 
-PARAMS = "analytics/cashflow/2026-08-11.yml"
+PARAMS = "app/cashflow/2026-08-11.yml"
 
 # The eight weeks as the workbook states them: bills, pct, monthly, surplus.
 EXPECTED = [

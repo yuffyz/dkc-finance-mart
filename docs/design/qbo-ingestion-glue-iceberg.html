@@ -612,7 +612,7 @@ Estimate:     {enabled: false}      # 0 rows today</code></pre>
 <h2 id="layout"><span class="num">6.</span>Repo layout</h2>
 <p>The repo separates the data pipeline from the analytics (reconciliation) workflow. Both import shared connectors and never each other.</p>
 <pre><code>config/accounts.yml                     # shared: realm, minor version, account names
-src/dkc_finance_mart/
+app/src/dkc_finance_mart/
   connectors/                           # shared by pipeline and analytics
     config.py, secretstore.py           # settings; refresh token store (file | aws)
     qbo/client.py, tokens.py            # paged /query + keyset query_page, /cdc; OAuth rotation
@@ -643,7 +643,7 @@ pipeline/
     terraform/                          # module: s3, glue dbs+jobs, sfn, scheduler, ddb, sns, iam, athena
   aspire/                               # the Aspire pipeline (see aspire-ingestion-glue-iceberg.html)
 docs/design/                            # this document + entity probe, Aspire design doc
-analytics/                              # cash-flow snapshots, generated reports, guide
+app/cashflow/, app/out/, app/README.md    # cash-flow snapshots, generated reports, guide
 .github/workflows/
   ci.yml                                # PR: lint, test, tf fmt/validate/plan
   deploy.yml                            # main: build → dev apply → smoke; prod on manual run
