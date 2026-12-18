@@ -301,6 +301,9 @@ they read). Each has a `status` column; see
 | `tieout_ar_rollforward_monthly` | month: Aspire invoiced − applied vs the Aspire customer's A/R movement, by leg |
 | `tieout_receipt_bill` | Aspire receipt number vs the QBO bill(s) tagged with it |
 | `tieout_deposit` | Aspire bank deposit vs QBO deposit lines; plus QBO-only deposit amounts |
+| `close_checklist_monthly` | EOM checklist task × month: the "should be zero" checks (tasks 3, 31, 32, 41, 42, 45) and open-item counts |
+| `close_inventory_holding_monthly` | month: approved receipts vs bills into Inventory Holding, and holding cleared by the export JE |
+| `close_exceptions` | one Aspire record that needs a look before close (tickets not invoiced, open past start, completed after contract end, invoices outside contract, payments not deposited, …) |
 
 `gl_detail` assumes a few accounts QBO posts to implicitly (AR 90, AP 92,
 Undeposited Funds 30, Sales Tax Payable 199, Uncategorized Income 205 for one

@@ -24,7 +24,8 @@ def test_repo_views_render_cleanly_in_order():
             "accounts", "vendors", "customers", "bills", "invoices", "payments", "deposits"} <= set(names)
     # Aspire tie-outs come from the second folder, after the QBO views they read.
     tieouts = ["tieout_over_under_monthly", "tieout_ar_rollforward_monthly", "tieout_receipt_bill",
-               "tieout_deposit", "tieout_summary_monthly"]
+               "tieout_deposit", "tieout_summary_monthly", "close_inventory_holding_monthly",
+               "close_exceptions", "close_checklist_monthly"]
     assert names[-len(tieouts):] == tieouts
     assert names.index("over_under_monthly") < names.index("tieout_over_under_monthly")
     for v in views:

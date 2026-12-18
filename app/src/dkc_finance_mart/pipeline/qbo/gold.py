@@ -16,6 +16,7 @@ Placeholders in the SQL, filled in by render():
   ${over_under_account}    SQL string literal, config/accounts.yml accounts.over_under
   ${bank_accounts}         comma list of literals, accounts.bank
   ${ap_exclusions}         comma list of literals, exclusions.ap_subaccounts
+  ${inventory_holding}     comma list of literals, accounts.inventory_holding
 
 Run by the deploy workflow after terraform apply, or by hand:
 
@@ -91,6 +92,7 @@ def template_values(env: Env, accounts_file: Path = ACCOUNTS_FILE) -> dict[str, 
         "over_under_account": sql_literal(accounts["over_under"]),
         "bank_accounts": sql_list(list(accounts.get("bank") or [])),
         "ap_exclusions": sql_list(list(exclusions.get("ap_subaccounts") or [])),
+        "inventory_holding": sql_list(list(accounts.get("inventory_holding") or [])),
     }
 
 

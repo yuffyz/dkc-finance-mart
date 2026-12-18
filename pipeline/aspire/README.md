@@ -111,7 +111,7 @@ PYTHONPATH=app/src python -m dkc_finance_mart.pipeline.aspire.extract --out /tmp
 
 ## Tie-outs against QBO
 
-Five Athena views in `qbo_gold`, defined in `gold/views/*.sql` and applied with
+Athena views in `qbo_gold`, defined in `gold/views/*.sql` and applied with
 the QBO gold views (deploy workflow, or
 `python -m dkc_finance_mart.pipeline.qbo.gold --env prod`). They follow the
 rules of the CLI reconciliations in `app/` but read the lake, so they
@@ -142,6 +142,28 @@ building them (2026-12-17):
   them, and CheckNum also holds check numbers back to 1999, hence the 7-day window.
 - **`receipt_number` is `decimal` in silver** (only `…ID` fields are inferred as
   integers); the view casts it to bigint.
+
+### Month-end close
+
+Three more views turn the bookkeeper's EOM checklist (`EOM Tasks Checklist - SAAS`)
+into queries. `close_checklist_monthly` has one row per month per check, with the
+task number from the checklist:
+
+| Task | `check_name` | Aspire side | QBO side |
+|---|---|---|---|
+| 3 | `receipts_vs_inventory_bills` | approved receipts by vendor-invoice month | bills into the `accounts.inventory_holding` accounts |
+| 42 | `inventory_holding_cleared` | | holding net movement after the export JE (should be 0) |
+| 31 | `invoiced_vs_export` | non-void invoices | export JE debit to A/R |
+| 32 | `deposits_vs_qbo_payments` | bank deposits | Aspire System payments |
+| 32 | `payments_vs_deposits` | payments (not credit memos) vs deposits, both Aspire; a gap is `TIMING` | |
+| 41 | `ar_movement` | from `tieout_ar_rollforward_monthly` | |
+| 45 | `over_under` | from `tieout_over_under_monthly` | |
+
+`close_exceptions` lists the records behind the housekeeping tasks (2, 6/7, 11,
+17, 18, 19, 28, 32); the checklist counts them per month as `OPEN_ITEMS`. Detail for
+receipts vs bills is in `close_inventory_holding_monthly` and `tieout_receipt_bill`.
+SingleOps vs QB sales (no SingleOps data yet) and the journal-entry drafts are not
+covered.
 
 ## Not built yet
 

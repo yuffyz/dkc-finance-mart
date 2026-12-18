@@ -28,6 +28,7 @@ from ..pipeline.qbo.gold import REGION, Env, run_query
 # Sheet order. gl_detail (all history, ~420k rows) is left out: it does not fit a
 # worksheet comfortably; ask for it explicitly if needed (Excel's limit is 1,048,576).
 DEFAULT_VIEWS = [
+    "close_checklist_monthly",
     "tieout_summary_monthly",
     "trial_balance_monthly",
     "gl_detail_recent",
@@ -48,6 +49,9 @@ DEFAULT_VIEWS = [
     "tieout_ar_rollforward_monthly",
     "tieout_receipt_bill",
     "tieout_deposit",
+    # month-end close (detail behind close_checklist_monthly)
+    "close_inventory_holding_monthly",
+    "close_exceptions",
 ]
 EXCEL_MAX_ROWS = 1_048_575  # plus the header row
 
